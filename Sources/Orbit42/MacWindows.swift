@@ -52,6 +52,23 @@ final class MacWindows: NSObject, NSMenuItemValidation {
         return nil
     }
 
+    /// T1130161110（11-30 Keng「手機上只看得到秘書，其他終端機偵測不到」）：不是衛星的 Claude session（Ghostty 前景開的）
+    /// 用終端機標題找它的 Mac 視窗。keys 由具體到寬鬆（工作標題、「名字-」）；開關沒開或沒權限就回原因
+    func find(_ keys: [String]) -> (id: Int?, msg: String?) {
+        if let b = blocked { return (nil, b) }
+        refreshList()
+        let id = Self.pick(wins.map { (Int($0.id), $0.title) }, keys: keys)
+        return (id, id == nil ? "Mac 上找不到它的終端機視窗（可能收在別的桌面）" : nil)
+    }
+    /// 終端機標題是「◐ 」或「✳ 」開頭＋工作標題（或「名字-在做的事」）；照 keys 順序找第一個對得上的
+    nonisolated static func pick(_ wins: [(id: Int, title: String)], keys: [String]) -> Int? {
+        func body(_ t: String) -> String { t.hasPrefix("◐ ") || t.hasPrefix("✳ ") ? String(t.dropFirst(2)) : t }
+        for k in keys where k.count >= 2 {
+            if let w = wins.first(where: { body($0.title).hasPrefix(k) }) { return w.id }
+        }
+        return nil
+    }
+
     // MARK: 手機來問
     /// "mac|list" 或 "mac|<視窗號>"
     func remote(_ spec: String, have: Int) -> [String: Any]? {

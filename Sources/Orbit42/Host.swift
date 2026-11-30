@@ -338,7 +338,22 @@ final class Host: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
                 let x = (a.element["sessionId"] as? String).flatMap { at[$0] } ?? .max, y = (b.element["sessionId"] as? String).flatMap { at[$0] } ?? .max
                 return (x, a.offset) < (y, b.offset)
             }.map(\.element)
-            return (try? JSONSerialization.data(withJSONObject: sorted)) ?? Data("[]".utf8)
+            // T1130161110：組員多半是 Ghostty 前景開的 claude（不是 Orbit42 衛星）⇒ 一樣列出來（state＝"mac"），排最後；
+            // 手機點它＝看它在 Mac 上的終端機視窗（要 Mac 打開「手機可以看和操作這台 Mac 的視窗」，沒開就回原因）
+            let have = Set(list.compactMap { $0["sessionId"] as? String })
+            let others: [[String: Any]] = MainActor.assumeIsolated {
+                NicknameStore.liveSessions().filter { !have.contains($0.sessionId) }.map { r in
+                    let name = NicknameStore.get(r.sessionId)?.name ?? "Claude", l = SphereEmbed.label(r.sessionId)
+                    let m = MacWindows.shared.find([l?.line, name + "-"].compactMap { $0 })
+                    var o: [String: Any] = ["id": "mac-sess|" + r.sessionId, "name": name, "brain": "claude", "brainLabel": "Claude", "state": "mac",
+                                            "sessionId": r.sessionId, "macMsg": m.msg ?? ""]
+                    if let w = m.id { o["macWin"] = w }
+                    if let l { o["head"] = l.head; o["work"] = l.work }
+                    if let c = cap, r.sessionId == c { o["captain"] = true }
+                    return o
+                }
+            }
+            return (try? JSONSerialization.data(withJSONObject: sorted + others)) ?? Data("[]".utf8)
         }
         SphereEmbed.remoteScreen = { [weak self] id, from, size in
             let o: [String: Any]? = MainActor.assumeIsolated {

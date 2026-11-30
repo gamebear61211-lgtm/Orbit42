@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T1130160620 戰情卡不自己跳：重畫時用 sid 對回原本看的那一列；碰過 15 秒內順序凍住、過了照新順序。無頭 Chrome。"""
+"""T1130160620 戰情卡不自己跳；T1130161110 手機字幕換行、讓開麥克風：重畫時用 sid 對回原本看的那一列；碰過 15 秒內順序凍住、過了照新順序。無頭 Chrome。"""
 import functools, http.server, json, os, shutil, subprocess, sys, tempfile, threading
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 WEB = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../Engine/windows/Orbit42.Engine.Win/Board/Web"))
@@ -28,6 +28,10 @@ setTimeout(() => { const o = {}; try {
   o.released = rows()[0] === "s11";
   // 捲在最上面：留在最上面
   sc.scrollTop = 0; window.karaUpdate({ ...base, team: team(ids) }); o.topStays = sc.scrollTop === 0;
+  // T1130161110 手機字幕：長句換行、右邊讓開 App 的麥克風（84px）
+  const cap = document.getElementById("caption"), ct = document.getElementById("capText");
+  ct.textContent = "這個 session 是 Mac 終端機裡開的，不是 Orbit42 衛星；要在手機看請到 Mac 打開手機可以看視窗";
+  o.capRight = cap.getBoundingClientRect().right <= innerWidth - 80; o.capWrap = ct.getBoundingClientRect().height > 30;
 } catch (e) { o.err = e.stack; } fetch("/result", { method: "POST", body: JSON.stringify(o) }); }, 2500);
 </script>"""
 tmp = tempfile.mkdtemp(prefix="teamscroll-"); shutil.copytree(WEB, tmp + "/w")
@@ -44,8 +48,9 @@ class H(http.server.SimpleHTTPRequestHandler):
 
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(H, directory=tmp + "/w")); threading.Thread(target=srv.serve_forever, daemon=True).start()
 bad = 0
-want = dict(scrollable=True, newOrder=True, anchorDrift=0, frozen=True, released=True, topStays=True)
+base_want = dict(scrollable=True, newOrder=True, anchorDrift=0, frozen=True, released=True, topStays=True)
 for q, size in (("orbit=1", "1440,900"), ("orbit=1&phone=1", "393,852")):
+    want = dict(base_want, **({"capRight": True, "capWrap": True} if "phone" in q else {}))
     got.clear(); done.clear()
     p = subprocess.Popen([CHROME, "--headless=new", "--no-first-run", "--remote-debugging-port=0", "--enable-unsafe-swiftshader", f"--user-data-dir={tmp}/r", f"--window-size={size}", f"http://127.0.0.1:{srv.server_port}/sphere.html?{q}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     done.wait(40); p.terminate(); p.wait(20)

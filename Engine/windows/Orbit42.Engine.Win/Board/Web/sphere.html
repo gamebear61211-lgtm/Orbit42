@@ -3670,6 +3670,9 @@ if (PHONE) {
   const st = document.createElement("style");
   st.textContent = `
     html, body.phone { touch-action: none; overscroll-behavior: none; }
+    /* T1130161110：手機右下角是 App 自己畫的麥克風（58px＋右邊 18px），字幕置中會被它蓋掉（錄影：「要在 Ma…」）⇒ 字幕靠左、讓開麥克風，最多三行 */
+    body.phone #caption { width: auto; left: 16px; right: 84px; transform: none; text-align: left; }
+    body.phone #caption .text { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; }
     body.phone #gl { touch-action: none; }
     body.phone .card { touch-action: pan-y; }
     body.phone #hint, body.phone #sysWrap { display: none !important; }
