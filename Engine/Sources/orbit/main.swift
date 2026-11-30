@@ -191,8 +191,10 @@ if args.first == "title" {
     //   使用者打「放行！」／「放行！<單號>」＝放行這個 session 被擋下的指令（寫 board/permits/releases.jsonl）
     // 收尾後只有使用者本人又下指令才不自動 /clear；其他 session／看板的訊息回一段「交接中」提醒（T1026230337）
     // 放行只認「放行！」開頭（ReleaseWord，Keng 11-25）；其他話不記任何放行。其他 session／系統訊息（needsStart 擋掉的 <…> 標籤）不算。
+    var hookRejected = false
     let release: CaptainInbox.Decision = {
-        guard event == "UserPromptSubmit", let sid, CaptainLink.needsStart(prompt: prompt), Caller.isHook(of: sid) else { return .none }
+        guard event == "UserPromptSubmit", let sid, CaptainLink.needsStart(prompt: prompt) else { return .none }
+        guard Caller.isHook(of: sid) else { hookRejected = true; return .none }
         return CaptainInbox.typedPrompt(sid: sid, prompt: prompt ?? "", who: NicknameStore.get(sid)?.name ?? "使用者", now: Date())
     }()
     let handoverNote = event == "UserPromptSubmit" ? sid.flatMap { Handover.noteNewPrompt(sid: $0, prompt: prompt) } : nil
@@ -222,7 +224,12 @@ if args.first == "title" {
                 + "請把上面的明細照抄回報給使用者。之後才出現的新單不算，照樣要再放行。"
         case .recorded(let k): return "使用者事先放行了：\(k)（30 分鐘內、一次）。"
         case .missed(let m): return m
-        case .none: if ReleaseWord.nearMiss(p) { return "這句沒有放行任何東西。" + ReleaseWord.how + "。" }
+        case .none:
+            // 11-30 T1130160355：像放行的話被身分檢查擋下時要講出來（以前默默變成開工卡，AI 和使用者都不知道為什麼沒放）
+            if hookRejected, ReleaseWord.parse(p) != .none {
+                return "這句「放行！」沒有生效：Orbit42 認不出這次 hook 是這個 session 的 Claude Code 叫的（記在 board/guard/identity.jsonl）。不要重試、不要繞過；用 SendMessage 告訴秘書，請秘書核對使用者原文後 orbit release。"
+            }
+            if ReleaseWord.nearMiss(p) { return "這句沒有放行任何東西。" + ReleaseWord.how + "。" }
         }
         guard CaptainStore.captain()?.sessionId != sid, !LocalConfig.current.skipsKickoff(cwd: cwdPath ?? "") else { return nil }
         let last = CaptainLink.lastPrompt(sid)

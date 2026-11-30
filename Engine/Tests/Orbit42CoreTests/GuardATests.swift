@@ -62,6 +62,23 @@ import Testing
     @Test func identity() {
         #expect(Caller.isInstalled(exe: "/i/orbit", argv0: "/i/orbit", installed: "/i/orbit"))
         #expect(!Caller.isInstalled(exe: "/tmp/copy", argv0: "/tmp/copy", installed: "/i/orbit") && !Caller.isInstalled(exe: "/i/orbit", argv0: "/tmp/link", installed: "/i/orbit"))
+        // 11-30 T1130160355：舊 hook 路徑（ShoWork42/bin/showork）是指到裝好那份的符號連結 ⇒ 算本尊；指到別處、不是連結、別的路徑都不算
+        let leg = "/old/bin/showork"
+        #expect(Caller.isInstalled(exe: "/i/orbit", argv0: leg, installed: "/i/orbit", legacy: leg, linkTarget: { $0 == leg ? "/i/orbit" : nil }))
+        #expect(!Caller.isInstalled(exe: "/i/orbit", argv0: leg, installed: "/i/orbit", legacy: leg, linkTarget: { _ in "/tmp/evil" }))
+        #expect(!Caller.isInstalled(exe: "/i/orbit", argv0: leg, installed: "/i/orbit", legacy: leg, linkTarget: { _ in nil }))
+        #expect(!Caller.isInstalled(exe: "/i/orbit", argv0: "/tmp/link", installed: "/i/orbit", legacy: leg, linkTarget: { _ in "/i/orbit" }))
+        #expect(!Caller.isInstalled(exe: "/tmp/copy", argv0: leg, installed: "/i/orbit", legacy: leg, linkTarget: { _ in "/i/orbit" }))
+        // 真的檔案系統：暫存資料夾做一個符號連結
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent("orbit-legacy-\(getpid())")
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        let real = d.appendingPathComponent("orbit").path, link = d.appendingPathComponent("showork").path
+        FileManager.default.createFile(atPath: real, contents: Data())
+        try? FileManager.default.removeItem(atPath: link)
+        try? FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: real)
+        #expect(Caller.isInstalled(exe: real, argv0: link, installed: real, legacy: link))
+        #expect(!Caller.isInstalled(exe: real, argv0: real + "x", installed: real, legacy: link))
+        try? FileManager.default.removeItem(at: d)
         // 假的 sessions 檔登記成自己的 shell：簽章不對就往上找
         #expect(Caller.realSession(startingAt: getpid(), records: [getpid(): "fake"], isClaude: { _ in false }) == nil)
         #expect(Caller.realSession(startingAt: getpid(), records: [getpid(): "real"], isClaude: { $0 == getpid() }) == "real")

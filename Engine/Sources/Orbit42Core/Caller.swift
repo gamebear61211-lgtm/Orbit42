@@ -33,7 +33,16 @@ public enum Caller {
         return (id, team)
     }
     /// 自己是不是裝好的那一份 orbit：實際執行檔和叫的名字都要是它（複製、改名、捷徑都不算）
-    static func isInstalled(exe: String, argv0: String, installed: String) -> Bool { exe == installed && argv0 == installed }
+    /// 11-30（T1130160355）：~/.claude/settings.json 的 hook 還是改名前裝的舊路徑（ShoWork42/bin/showork，符號連結指到 bin/orbit），
+    /// 組員終端機打的「放行！單號」因 argv0 對不上全被當冒充。只多認這一個舊路徑，而且它必須是直接指到裝好那份的符號連結；其他捷徑、複製照樣不算
+    static func isInstalled(exe: String, argv0: String, installed: String, legacy: String? = nil,
+                            linkTarget: (String) -> String? = { try? FileManager.default.destinationOfSymbolicLink(atPath: $0) }) -> Bool {
+        guard exe == installed else { return false }
+        if argv0 == installed { return true }
+        guard let legacy, argv0 == legacy else { return false }
+        return linkTarget(legacy) == installed
+    }
+    static var legacyPath: String { Legacy.supportDir.appendingPathComponent("bin/" + Legacy.cliName).path }
     static func exe(_ pid: Int32) -> String {
         var b = [CChar](repeating: 0, count: 4096)
         return proc_pidpath(pid, &b, UInt32(b.count)) > 0 ? String(cString: b) : ""
@@ -69,7 +78,7 @@ public enum Caller {
     public static func isHook(of sid: String, parent: Int32 = getppid()) -> Bool {
         guard CaptainLink.guardA else { return true }
         let ok = hookOK(sid: sid, parent: parent, sessions: NicknameStore.liveSessions().map { ($0.pid, $0.sessionId) }) && isClaude(parent)
-            && isInstalled(exe: myExe, argv0: CommandLine.arguments[0], installed: installedPath)
+            && isInstalled(exe: myExe, argv0: CommandLine.arguments[0], installed: installedPath, legacy: legacyPath)
         if !ok { note("hook 的呼叫者不是這個 session 的 Claude Code，不給放行效果", sid) }
         return ok
     }
