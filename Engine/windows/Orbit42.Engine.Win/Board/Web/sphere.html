@@ -1888,8 +1888,39 @@ function teamRowsHtml() {
   }).join("") + (!data.orderable ? (team.length > shown.length ? `<div class="more">還有 ${team.length - shown.length} 個 · 點衛星看</div>` : "")
     : team.length > shown.length ? `<button class="more" data-more="1">還有 ${team.length - shown.length} 個 · 展開</button>` : teamAll && team.length > 6 ? `<button class="more" data-more="0">收合</button>` : "");
 }
+/* T1130160620（11-30 手機錄影：戰情卡沒碰就自己跳）：資料每 2 秒重畫，狀態一變列的順序／高度就變，原本只還原捲動像素 ⇒ 換成別列。
+   ① 重畫前記下卡片最上面看得到的那一列（sid＋離卡頂多遠），畫完把同一列對回原位；捲在最上面就留在最上面
+   ② 手指／滑鼠碰過、滾過戰情卡 15 秒內不重排：資料照更新，列的順序先凍住；新來的接在最後 */
+const TEAM_HOLD_MS = 15000;
+let teamTouchedAt = -Infinity, teamFrozen = null;
+for (const ev of ["pointerdown", "touchstart", "wheel"]) $("cardTeam").addEventListener(ev, () => { teamTouchedAt = Date.now(); }, { passive: true });
+function holdTeamOrder(team, now = Date.now()) {
+  if (!teamFrozen || now - teamTouchedAt >= TEAM_HOLD_MS) { teamFrozen = team.map(c => c.sessionId || ""); return team; }
+  const pos = new Map(teamFrozen.filter(Boolean).map((s, k) => [s, k]));
+  const key = (c, i) => (c.sessionId && pos.has(c.sessionId) ? pos.get(c.sessionId) : 1e6 + i);
+  return team.map((c, i) => [c, key(c, i)]).sort((a, b) => a[1] - b[1]).map(([c]) => c);
+}
+// 用版面座標（offsetTop），不用 getBoundingClientRect：卡片開關有 scale 動畫，量到的會跟著縮放
+function rowTopIn(r, sc) { let y = 0; for (let e = r; e && e !== sc; e = e.offsetParent) y += e.offsetTop; return y; }
+function teamAnchor() {
+  const sc = $("cardTeam"); if (sc.scrollTop <= 0) return null;
+  for (const r of $("teamRows").querySelectorAll(".trow")) {
+    const y = rowTopIn(r, sc) - sc.scrollTop;
+    if (r.dataset.sid && y + r.offsetHeight > 1) return { sid: r.dataset.sid, off: y };
+  }
+  return null;
+}
+function restoreTeamAnchor(a) {
+  if (!a) return;
+  const sc = $("cardTeam"), r = $("teamRows").querySelector(`.trow[data-sid="${CSS.escape(a.sid)}"]`); if (!r) return;
+  const d = rowTopIn(r, sc) - sc.scrollTop - a.off;
+  if (Math.abs(d) >= 1) sc.scrollTop += d;
+}
+window.karaTeamHold = { holdTeamOrder, touch: t => { teamTouchedAt = t ?? Date.now(); }, ms: TEAM_HOLD_MS };      // 給測試用
 function renderTeam() {
   if (window.teamDrag) { for (const n of $("teamRows").querySelectorAll(".askTag")) n.remove(); return; }      // 拖動中不重畫，放開才套用
+  if (data.team) data.team = holdTeamOrder(data.team);
+  const anchor = teamAnchor();
   const keepFocus = document.activeElement?.closest?.("#teamRows .trow")?.dataset.sid;
   document.body.classList.toggle("sortable", !!data.orderable); $("teamMenuBtn").hidden = !data.orderable;
   const team = data.team || [], cnt = {};
@@ -1912,6 +1943,7 @@ function renderTeam() {
     placeAsk(askSt);
   }
   for (const c of team) if (c.sessionId) lastSt.set(c.sessionId, c.status);
+  restoreTeamAnchor(anchor);
   if (keepFocus) $("teamRows").querySelector(`.trow[data-sid="${CSS.escape(keepFocus)}"]`)?.focus({ preventScroll: true });
 }
 /* v5 ② 拉線：卡片和球之間畫一條「從球邊出發、轉個角、接到卡片」的細線 */
