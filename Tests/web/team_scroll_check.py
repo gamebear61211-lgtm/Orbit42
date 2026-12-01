@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T1130160620 戰情卡不自己跳；T1130161110 手機字幕換行、讓開麥克風：重畫時用 sid 對回原本看的那一列；碰過 15 秒內順序凍住、過了照新順序。無頭 Chrome。"""
+"""T1130160620 戰情卡不自己跳；T1130161110 手機字幕換行、讓開麥克風；T1201093247 手機方案 A 小標籤：重畫時用 sid 對回原本看的那一列；碰過 15 秒內順序凍住、過了照新順序。無頭 Chrome。"""
 import functools, http.server, json, os, shutil, subprocess, sys, tempfile, threading
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 WEB = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../Engine/windows/Orbit42.Engine.Win/Board/Web"))
@@ -11,7 +11,11 @@ setTimeout(() => { const o = {}; try {
   const base = { five_hour: 1, seven_day: 2, sessions: 12, runs: [] };
   const rows = () => [...document.querySelectorAll("#teamRows .trow")].map(r => r.dataset.sid);
   const sc = document.getElementById("cardTeam"), off = sid => { let y = 0; for (let e = document.querySelector(`#teamRows .trow[data-sid="${sid}"]`); e && e !== sc; e = e.offsetParent) y += e.offsetTop; return y - sc.scrollTop; };
-  window.karaUpdate({ ...base, team: team(ids) });
+  // T1201093247 手機方案 A：戰情／外環預設收起、上方小標籤；點標籤展開
+  const chip = id => document.querySelector(`#pchips .pchip[data-p="${id}"]`), isOff = id => document.getElementById(id).classList.contains("off");
+  if (chip("cardTeam")) { o.chipsClosed = isOff("cardTeam") && isOff("cardSys"); chip("cardTeam").click(); o.chipOpens = !isOff("cardTeam") && chip("cardTeam").classList.contains("on"); }
+  window.karaUpdate({ ...base, team: team(ids), disks: [{ name: "內建", freeGB: 25, used: 91 }] });
+  if (chip("cardTeam")) { o.chipText = chip("cardTeam").textContent + "|" + chip("cardSys").textContent; o.chipHot = chip("cardTeam").classList.contains("hot") && chip("cardSys").classList.contains("hot"); }
   o.scrollable = sc.scrollHeight > sc.clientHeight + 20;
   sc.scrollTop = document.querySelector('#teamRows .trow[data-sid="s5"]').offsetTop - document.getElementById("teamRows").offsetTop + 30;
   const before = off("s5");
@@ -31,6 +35,8 @@ setTimeout(() => { const o = {}; try {
   // T1130161110 手機字幕：長句換行、右邊讓開 App 的麥克風（84px）
   const cap = document.getElementById("caption"), ct = document.getElementById("capText");
   ct.textContent = "這個 session 是 Mac 終端機裡開的，不是 Orbit42 衛星；要在手機看請到 Mac 打開手機可以看視窗";
+  if (chip("cardTeam")) { chip("cardSys").click(); const sysOpen = !isOff("cardSys"); chip("cardSys").click(); o.chipToggle = sysOpen && isOff("cardSys");
+    const b = chip("cardTeam").getBoundingClientRect(), t = document.getElementById("tools").getBoundingClientRect(); o.chipBelowTools = b.top >= t.bottom; }
   o.capRight = cap.getBoundingClientRect().right <= innerWidth - 80; o.capWrap = ct.getBoundingClientRect().height > 30;
 } catch (e) { o.err = e.stack; } fetch("/result", { method: "POST", body: JSON.stringify(o) }); }, 2500);
 </script>"""
@@ -50,7 +56,7 @@ srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(H, dir
 bad = 0
 base_want = dict(scrollable=True, newOrder=True, anchorDrift=0, frozen=True, released=True, topStays=True)
 for q, size in (("orbit=1", "1440,900"), ("orbit=1&phone=1", "393,852")):
-    want = dict(base_want, **({"capRight": True, "capWrap": True} if "phone" in q else {}))
+    want = dict(base_want, **({"capRight": True, "capWrap": True, "chipsClosed": True, "chipOpens": True, "chipText": "戰情 12 · 等你 12|外環 · 91%", "chipHot": True, "chipToggle": True, "chipBelowTools": True} if "phone" in q else {}))
     got.clear(); done.clear()
     p = subprocess.Popen([CHROME, "--headless=new", "--no-first-run", "--remote-debugging-port=0", "--enable-unsafe-swiftshader", f"--user-data-dir={tmp}/r", f"--window-size={size}", f"http://127.0.0.1:{srv.server_port}/sphere.html?{q}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     done.wait(40); p.terminate(); p.wait(20)

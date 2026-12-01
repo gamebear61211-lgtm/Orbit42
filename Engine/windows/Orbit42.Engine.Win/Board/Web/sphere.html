@@ -1853,6 +1853,7 @@ function render() {
   }
   $("ns").textContent = data.sessions ?? "--";
   renderTeam();
+  window.paintPhoneChips?.();
   drawLinks();
 }
 /* T1129212158 #4：開著 Antigravity／ChatGPT 衛星時，那一家的額度接在 Claude 下面。讀得到＝真的百分比；讀不到＝寫原因、不畫刻度（不放假數字） */
@@ -3579,6 +3580,7 @@ function setPanel(id, on) {
 function applyPanels() {
   for (const [id] of TOGGLES) $(id).classList.toggle("off", hidden.has(id));
   $("sysWrap").classList.toggle("off", hidden.has("cardSys"));       // 疊排時外環併在額度卡裡，也要一起關
+  window.paintPhoneChips?.();
   $("bPanels").classList.toggle("on", !ORBIT && hidden.size > 0);
   $("bPanels").textContent = ORBIT ? "⋯" : hidden.size ? `面板 ${TOGGLES.length - hidden.size}/${TOGGLES.length}` : "面板";
   $("panelMenu").innerHTML = TOGGLES.map(([id, name]) => `<label><input type="checkbox" data-p="${id}"${hidden.has(id) ? "" : " checked"}>${esc(name)}</label>`).join("")
@@ -3688,7 +3690,45 @@ if (PHONE) {
   document.head.appendChild(st);
   document.querySelector('meta[name="viewport"]').content = "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no";
   for (const n of ["gesturestart", "gesturechange"]) document.addEventListener(n, e => e.preventDefault(), { passive: false });
-  phonePinch(); phoneCards();
+  phonePinch(); phoneCards(); phoneChips();
+}
+/* T1201093247（12-01 Green Boss 選示意圖方案 A）：手機上戰情、外環兩張卡預設收起，球留中間；上方兩個小標籤
+   「戰情 N · 卡住 N」「外環 · 90%」，點一下展開、再點收起（卡片右上角 × 也一樣）；有卡住／等你回答、硬碟 ≥ 90% 時標籤亮紅點 */
+function phoneChips() {
+  const IDS = [["cardTeam", "戰情"], ["cardSys", "外環"]], K = "sphere.phoneChips.v1";
+  try {
+    if (!localStorage.getItem(K)) {          // 第一次：兩張先收起（之後照他自己開關的記住）
+      for (const [id] of IDS) hidden.add(id);
+      localStorage.setItem(HKEY, JSON.stringify([...hidden])); localStorage.setItem(K, "1"); applyPanels();
+    }
+  } catch {}
+  const st = document.createElement("style");
+  st.textContent = `
+    #pchips { position: fixed; left: 10px; right: 10px; display: flex; gap: 8px; z-index: 30; pointer-events: none; }
+    #pchips .pchip { pointer-events: auto; display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 16px; border: 1px solid var(--line);
+      background: var(--panel-solid); color: var(--ink); font: inherit; font-size: 12px; box-shadow: 0 3px 10px rgba(0,0,0,.12); }
+    #pchips .pchip.on { border-color: var(--ink-dim); }
+    #pchips .pchip i { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-faint); }
+    #pchips .pchip.hot i { background: var(--bad); box-shadow: 0 0 6px var(--bad); }`;
+  document.head.appendChild(st);
+  const bar = document.createElement("div"); bar.id = "pchips";
+  bar.innerHTML = IDS.map(([id]) => `<button class="pchip" data-p="${id}" aria-expanded="false"><i></i><span></span></button>`).join("");
+  document.body.append(bar);
+  bar.addEventListener("click", e => { const b = e.target.closest(".pchip"); if (!b) return; setPanel(b.dataset.p, hidden.has(b.dataset.p)); });
+  const place = () => { const t = $("tools"); bar.style.top = Math.round((t ? t.offsetTop + t.offsetHeight : 40) + 6) + "px"; };
+  window.paintPhoneChips = () => {
+    place();
+    const team = data.team || [], stuck = team.filter(c => c.status === "卡住" && !/等外部/.test(c.reason || "")).length, need = team.filter(c => c.status === "需要你").length;
+    const disk = Math.max(0, ...(data.disks || []).map(d => Math.round(d.used || 0)));
+    const txt = { cardTeam: `戰情 ${team.length}` + (stuck ? ` · 卡住 ${stuck}` : "") + (need ? ` · 等你 ${need}` : ""), cardSys: "外環" + ((data.disks || []).length ? ` · ${disk}%` : "") };
+    const hot = { cardTeam: stuck + need > 0, cardSys: disk >= 90 };
+    for (const b of bar.querySelectorAll(".pchip")) {
+      const id = b.dataset.p, open = !hidden.has(id);
+      b.querySelector("span").textContent = txt[id]; b.classList.toggle("hot", hot[id]); b.classList.toggle("on", open); b.setAttribute("aria-expanded", String(open));
+    }
+  };
+  addEventListener("resize", () => window.paintPhoneChips());
+  window.paintPhoneChips();
 }
 // 11-24 Keng「縮放球體變成整個螢幕縮放」：網頁不准縮放；兩指在球的畫面上捏合＝只縮放球體（記在 layout，下次打開一樣大）
 function phonePinch() {
