@@ -380,6 +380,7 @@
   #teamRows button.more:hover, #teamRows button.more:focus-visible { color: var(--ink); }
   .trow .sub { grid-column: 2 / -1; font-size: 11px; color: var(--ink-dim); letter-spacing: .04em; margin-top: -2px; }
   .trow .sub .hi { color: var(--warn); }
+  .trow .sub .kind.r { color: var(--acc); font-weight: 600; }   /* 12-01：研究類標醒目色，工作類照一般字色 */
   .trow .sub .askTag { color: var(--warn); cursor: pointer; } .trow .sub .askTag:hover { text-decoration: underline; }
   .trow .meter { grid-column: 2 / -1; margin-top: 0; }
   /* 11-23 Keng：戰情每一列一條「完成度」分段條，顏色照球體量表：白(0)→灰(40%)→黑(70%)→紅(85% 起)；
@@ -1882,12 +1883,14 @@ const lastSt = new Map();
    12-02 T1202180847（Keng「grok 的衛星我看得到也能打字，但戰情小視窗看不到它的名卡」）：Orbit42 自己開的衛星（sat:，ChatGPT／Antigravity／Grok）
    排在所有 Claude 組員後面，組員超過 6 個就被藏起來 ⇒ 衛星一律列出來（是你親手開著的視窗） */
 let teamAll = false;       // 展開全部
+/* 12-01 Green Boss「分類各終端機在處理的是我的工作還是研究」：照卡片第一行的職責分（研究＝研究；修改／維運／設計／測試／複核＝工作；秘書不標） */
+function workKind(c) { const r = String(c.name || "").split(" · ")[0].trim(); return /^研究/.test(r) ? "研究" : /^(修改|維運|設計|測試|複核)/.test(r) ? "工作" : ""; }
 function teamShown() { return (data.team || []).map((c, i) => [c, i]).filter(([c, i]) => teamAll || i < 6 || c.status === "需要你" || String(c.sessionId || "").startsWith("sat:")); }
 function teamRowsHtml() {
   const team = data.team || [], shown = teamShown();
   return shown.map(([c, i]) => {
     const wait = c.status === "卡住" && /等外部/.test(c.reason || ""), col = wait ? "var(--gray)" : ST_COL[c.status] || "var(--done)", changed = lastSt.has(c.sessionId) && lastSt.get(c.sessionId) !== c.status;
-    const sub = [wait ? "等待中" : c.status === "卡住" ? `<b>▲ 卡住</b>` : esc(c.status || ""), c.where ? `<span class="where" title="這個 AI 開在哪（12-01）">${esc(c.where)}</span>` : "", c.ctx != null ? `<span class="${c.ctx >= 80 ? "hi" : ""}">記憶 ${c.ctx}%</span>` : "", c.cost != null ? `<span title="今天約當 API 牌價（orbit cost 看明細）">今天 ${costText(c.cost)}</span>` : "", c.ago != null ? (c.ago < 1 ? "剛剛" : c.ago < 60 ? `${c.ago} 分鐘前` : `${Math.floor(c.ago / 60)} 小時前`) : ""].filter(Boolean).join(" · ");
+    const sub = [wait ? "等待中" : c.status === "卡住" ? `<b>▲ 卡住</b>` : esc(c.status || ""), workKind(c) ? `<span class="kind${workKind(c) === "研究" ? " r" : ""}">${workKind(c)}</span>` : "", c.where ? `<span class="where" title="這個 AI 開在哪（12-01）">${esc(c.where)}</span>` : "", c.ctx != null ? `<span class="${c.ctx >= 80 ? "hi" : ""}">記憶 ${c.ctx}%</span>` : "", c.cost != null ? `<span title="今天約當 API 牌價（orbit cost 看明細）">今天 ${costText(c.cost)}</span>` : "", c.ago != null ? (c.ago < 1 ? "剛剛" : c.ago < 60 ? `${c.ago} 分鐘前` : `${Math.floor(c.ago / 60)} 小時前`) : ""].filter(Boolean).join(" · ");
     return `<div class="row trow${c.status === "進行中" ? " live" : c.status === "卡住" ? " live wait" : ""}${c.sessionId ? " link" : ""}${changed ? " flash" : ""}${c.faded ? " faded" : ""}" data-i="${i}" data-sid="${esc(c.sessionId || "")}"${data.orderable && c.sessionId ? ` tabindex="0" role="button" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" aria-label="${esc((c.name || "") + " " + (c.doing || "") + " " + (c.status || ""))}"` : ""} title="${c.sessionId ? "點一下跳到這個 session" + (data.orderable ? "；拖動可以排順序" : "") : ""}">
       <span class="dot${c.status === "需要你" ? " pulse" : ""}" style="--c:${col}"></span>
       <span class="nm">${esc(c.name || "")}${c.doing ? `<small>${esc(c.doing)}</small>` : ""}</span><span>${c.progress != null ? c.progress + "%" : ""}</span>
@@ -1934,6 +1937,8 @@ function renderTeam() {
   const team = data.team || [], cnt = {};
   for (const c of team) cnt[c.status] = (cnt[c.status] || 0) + 1;
   $("chips").innerHTML = Object.keys(ST_COL).filter(k => cnt[k]).map(k => `<span><i style="--c:${ST_COL[k]}"></i>${esc(k)} ${cnt[k]}</span>`).join("");
+  { const kc = { 工作: 0, 研究: 0 }; for (const c of team) if (workKind(c)) kc[workKind(c)]++;      // 12-01：工作／研究各幾個
+    if (kc.工作 + kc.研究) $("chips").innerHTML += `<span>工作 ${kc.工作}</span><span>研究 ${kc.研究}</span>`; }
   const shown = teamShown(), rowsHtml = teamRowsHtml();
   // 11-23 Keng「語音輸入的字會重複」（錄影：在第二螢幕打第二螢幕打、打開鏡像打開鏡像、順便順便）：
   // 原本每次重畫列都把答案卡拿到 body 再放回來 ⇒ 補充框離開文件一下，macOS 聽寫／注音的暫定字被打斷、留下重複。
