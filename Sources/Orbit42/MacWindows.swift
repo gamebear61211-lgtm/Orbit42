@@ -1,5 +1,6 @@
 import AppKit
 import Orbit42App
+import Orbit42Core
 import ApplicationServices
 import LocalAuthentication
 import ScreenCaptureKit
@@ -31,18 +32,35 @@ final class MacWindows: NSObject, NSMenuItemValidation {
     func installMenu() {
         let i = NSMenuItem(title: "手機可以看和操作這台 Mac 的視窗", action: #selector(toggle), keyEquivalent: "")
         i.target = self; _ = EditMenu.addAppItem(i)
+        askAgainAfterRestart()
+    }
+    /// 12-01 Green Boss「改成重開後自動跳 Touch ID」：上次是開著的 ⇒ 重開後自己跳系統驗證問要不要再開。
+    /// 開關本身照舊只在記憶體、照舊要本人 Touch ID／密碼才打得開；存檔的只是「上次想開著」，AI 改它也只會多跳一次驗證，開不了
+    private static let wantKey = "macWindows.wantOn"
+    private static var prefs: UserDefaults { UserDefaults(suiteName: AppPrefs.suite) ?? .standard }
+    private func askAgainAfterRestart() {
+        guard ProcessInfo.processInfo.environment["ORBIT_OFFSCREEN"] == nil, Self.prefs.bool(forKey: Self.wantKey), !Self.on else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in MainActor.assumeIsolated {
+            self?.turnOn(reason: "Orbit42 重開了：讓手機繼續看和操作這台 Mac 的視窗")      // 按取消＝這次先關著，下次重開再問；要不再問就從選單關掉
+        } }
     }
     func validateMenuItem(_ i: NSMenuItem) -> Bool { i.state = Self.enabled ? .on : .off; return true }
     @objc private func toggle() {
-        if Self.on { Self.on = false; shots = [:]; wins = []; return OrbitWindow.shared.toast("手機不能看這台 Mac 的視窗了") }
+        if Self.on {
+            Self.on = false; shots = [:]; wins = []; Self.prefs.set(false, forKey: Self.wantKey)     // 自己從選單關掉 ⇒ 重開後不再問
+            return OrbitWindow.shared.toast("手機不能看這台 Mac 的視窗了")
+        }
+        turnOn(reason: "讓手機可以看和操作這台 Mac 的視窗")
+    }
+    private func turnOn(reason: String) {
         let ctx = LAContext(); ctx.localizedCancelTitle = "取消"
-        ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "讓手機可以看和操作這台 Mac 的視窗") { ok, _ in
+        ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in
             DispatchQueue.main.async { MainActor.assumeIsolated {
-                guard ok else { return }
-                Self.on = true
+                guard ok, !Self.on else { return }
+                Self.on = true; Self.prefs.set(true, forKey: Self.wantKey)
                 if !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() }
                 _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-                OrbitWindow.shared.toast("手機可以看和操作這台 Mac 的視窗，Orbit42 重開就自動關")
+                OrbitWindow.shared.toast("手機可以看和操作這台 Mac 的視窗了；Orbit42 重開後會再用 Touch ID 問你要不要繼續開")
             } }
         }
     }
