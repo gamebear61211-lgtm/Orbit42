@@ -587,7 +587,7 @@ if args.first == "seccheck" {
     exit(SecCheckCLI.run(args, orbit: URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.path))
 }
 
-if ["captain", "roster", "task", "tasks", "release"].contains(args.first ?? "") {
+if ["captain", "roster", "task", "tasks", "release", "void"].contains(args.first ?? "") {
     exit(CaptainCLI.run(args, orbit: URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.path))
 }
 

@@ -170,6 +170,68 @@ struct CaptainLinkTests {
         #expect(CaptainLink.denyReason(r).contains("秘書轉述小明的決定") && CaptainLink.blockText(r).contains("orbit release BAAAA"))
     }
 
+    @Test("④e 作廢擋單（orbit void）：只有秘書或發單的人；不放行、不能再放、記 voids.jsonl；巡檢不列、另列已作廢；重試開新單")
+    func voidBlock() throws {
+        LocalFixture.use()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("capvoid-\(UUID().uuidString)")
+        for (k, v) in [("ORBIT_CAPTAIN_INBOX", "inbox"), ("ORBIT_RELEASE_LOG", "rel.jsonl"), ("ORBIT_VOID_LOG", "void.jsonl")] { setenv(k, dir.appendingPathComponent(v).path, 1) }
+        defer { for k in ["ORBIT_CAPTAIN_INBOX", "ORBIT_RELEASE_LOG", "ORBIT_VOID_LOG"] { unsetenv(k) }; try? FileManager.default.removeItem(at: dir) }
+        let fp = CaptainLink.fingerprint("rm Tests/Probe.swift")
+        CaptainInbox.save(item("BVOID", .block, sid: "a", at: t0, fp: fp))
+        CaptainInbox.save(item("SSTRT", .start, sid: "a", at: t0, fp: nil))
+        #expect(CaptainInbox.void(id: "bvoid", by: "b", byName: "Bella", isCaptain: false, why: nil, now: t0 + 5) == .notAllowed)   // 別人的單
+        #expect(CaptainInbox.void(id: "sstrt", by: "a", byName: "Kyle", isCaptain: false, why: nil, now: t0 + 5) == .notBlock)
+        #expect(CaptainInbox.void(id: "bnone", by: "a", byName: "Kyle", isCaptain: true, why: nil, now: t0 + 5) == .notFound)
+        guard case .voided(let v) = CaptainInbox.void(id: "bvoid", by: "a", byName: "Kyle", isCaptain: false, why: " 改用 mv ", now: t0 + 10) else { Issue.record("沒作廢"); return }
+        #expect(v.voided == t0 + 10 && v.voidWhy == "改用 mv" && v.released == nil && v.line.contains("[已作廢]") && v.line.contains("Kyle 作廢：改用 mv"))
+        if case .alreadyVoided = CaptainInbox.void(id: "BVOID", by: "cap", byName: "秘書", isCaptain: true, why: nil, now: t0 + 11) {} else { Issue.record("重複作廢要回 alreadyVoided") }
+        #expect(CaptainInbox.release(id: "BVOID", target: nil, by: "cap", byName: "秘書", source: "release 指令", now: t0 + 20) == nil)   // 作廢的不能放
+        #expect(!CaptainInbox.consume(sid: "a", fingerprint: fp, now: t0 + 21))
+        #expect(CaptainInbox.waiting(sid: "a", fingerprint: fp, now: t0 + 22) == nil)                // 重試開新單，不沿用作廢的
+        #expect(!CaptainInbox.pending(now: t0 + 23).contains { $0.id == "BVOID" })
+        #expect(CaptainInbox.releases().isEmpty)                                                     // 不算放行
+        let log = CaptainInbox.voids()
+        #expect(log.count == 1 && log[0].id == "BVOID" && log[0].byName == "Kyle" && log[0].target == "a" && log[0].summary.contains("作廢原因：改用 mv"))
+        // 秘書可以作廢別人的
+        CaptainInbox.save(item("BCAPV", .block, sid: "a", at: t0, fp: "z"))
+        if case .voided = CaptainInbox.void(id: "BCAPV", by: "cap", byName: "秘書", isCaptain: true, why: nil, now: t0 + 30) {} else { Issue.record("秘書要能作廢") }
+        // 已放行的不能作廢
+        CaptainInbox.save(item("BRELS", .block, sid: "a", at: t0, fp: "w"))
+        _ = CaptainInbox.release(id: "BRELS", target: nil, by: "cap", byName: "秘書", source: "release 指令", now: t0 + 40)
+        #expect(CaptainInbox.void(id: "BRELS", by: "a", byName: "Kyle", isCaptain: false, why: nil, now: t0 + 41) == .alreadyReleased)
+        // 巡檢：作廢的不列在「要處理」，另列一行
+        CaptainInbox.save(item("BWAIT", .block, sid: "a", at: t0, fp: "q"))
+        let r = Roster(at: t0, captain: "cap", entries: [])
+        let act = CaptainLink.alarmActions(r, openTaskSessions: [], inbox: CaptainInbox.all(), ctxLimit: 250_000, now: t0 + 50)
+        #expect(act.reasons.count == 1 && act.reasons[0].contains("放行 1 則：BWAIT") && act.reasons[0].hasPrefix("真的在等"))
+        let closed = CaptainInbox.closedBlocks(now: t0 + 50)
+        #expect(Set(closed.map(\.id)) == ["BVOID", "BCAPV"])
+        let text = CaptainLink.alarmQuietText(reasons: act.reasons, full: "【巡檢時間】名冊", closed: closed)
+        #expect(text.contains("不用處理：已作廢 ") && text.contains("BVOID") && !text.components(separatedBy: "\n")[0].contains("BVOID"))
+    }
+
+    @Test("④f 擋單超過 24 小時沒放行自動標過期：巡檢不列、不能放、另列已過期；7 天後照舊刪")
+    func expireBlock() throws {
+        LocalFixture.use()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("capexp-\(UUID().uuidString)")
+        for (k, v) in [("ORBIT_CAPTAIN_INBOX", "inbox"), ("ORBIT_RELEASE_LOG", "rel.jsonl")] { setenv(k, dir.appendingPathComponent(v).path, 1) }
+        defer { for k in ["ORBIT_CAPTAIN_INBOX", "ORBIT_RELEASE_LOG"] { unsetenv(k) }; try? FileManager.default.removeItem(at: dir) }
+        CaptainInbox.save(item("BOLDX", .block, sid: "a", at: t0, fp: "o"))
+        CaptainInbox.save(item("BFRSH", .block, sid: "a", at: t0 + 80000, fp: "f"))
+        #expect(CaptainInbox.expire(now: t0 + 86399).isEmpty)
+        let later = t0 + 86400 + 60
+        #expect(CaptainInbox.expire(now: later).map(\.id) == ["BOLDX"])
+        #expect(CaptainInbox.expire(now: later + 1).isEmpty)                                         // 不重標
+        #expect(CaptainInbox.item("BOLDX")?.expired == later && CaptainInbox.item("BOLDX")?.line.contains("[已過期]") == true)
+        #expect(CaptainInbox.openBlocks(now: later).map(\.id) == ["BFRSH"])
+        #expect(CaptainInbox.release(id: "BOLDX", target: nil, by: "cap", byName: "秘書", source: "release 指令", now: later) == nil)
+        let act = CaptainLink.alarmActions(Roster(at: later, captain: "cap", entries: []), openTaskSessions: [], inbox: CaptainInbox.all(), ctxLimit: 250_000, now: later)
+        #expect(act.reasons.count == 1 && act.reasons[0].contains("BFRSH") && !act.reasons[0].contains("BOLDX"))
+        #expect(CaptainLink.closedLine(CaptainInbox.closedBlocks(now: later)) == "（不用處理：已過期 BOLDX）\n")
+        CaptainInbox.prune(now: t0 + 8 * 86400)
+        #expect(CaptainInbox.item("BOLDX") == nil)
+    }
+
     @Test("④c 超過一天沒放行的舊單不沿用：重試開新單，打「放行」放得到新單（11-07 Surface 的 BCU9J）")
     func staleBlock() throws {
         LocalFixture.use()

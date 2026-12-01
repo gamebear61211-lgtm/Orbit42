@@ -64,6 +64,31 @@ enum CaptainCLI {
                 _ = Peer.send(to: r, text: "【已放行 \(i.id)】秘書轉述使用者的決定放行了：\(i.text)。現在可以再跑一次剛才被擋下的同一個指令（30 分鐘內、只能用一次）。", fromName: "Orbit42（動作預告）")
             }
             return 0
+        case "void":
+            // 12-01 作廢擋單（不是放行、不執行指令）：秘書，或發這張單的那個組員自己；記一筆到 board/permits/voids.jsonl
+            var why: String? = nil
+            if let k = a.firstIndex(of: "--why") {
+                guard k + 1 < a.count else { err("--why 後面要寫原因"); return 1 }
+                why = a[k + 1]; a.removeSubrange(k...(k + 1))
+            }
+            guard let id = a.first else { err("用法：orbit void <單號> [--why 原因]（作廢自己不需要的擋單；不會放行、不會執行）"); return 1 }
+            guard let sid = mySession else { err("orbit void：要在 Claude Code 裡跑（找不到 CLAUDE_CODE_SESSION_ID）"); return 1 }
+            if let why = Caller.check(sid) { err("orbit void：\(why)，沒有作廢（已記錄）"); return 1 }
+            let isCap = CaptainStore.captain()?.sessionId == sid
+            let me = NicknameStore.get(sid)?.name ?? sessionName(sid) ?? String(sid.prefix(8))
+            switch CaptainInbox.void(id: id, by: sid, byName: isCap ? Nicknames.captainTitle : me, isCaptain: isCap, why: why, now: Date()) {
+            case .voided(let i):
+                out("已作廢 \(i.id)：\(CaptainLink.label(i.name, i.project))・\(i.text)" + (why.map { "（原因：\($0)）" } ?? "") + "。沒有放行、不會執行；巡檢不再列。")
+                if i.sid != sid, let r = Peer.find(i.sid) {
+                    _ = Peer.send(to: r, text: "【已作廢 \(i.id)】秘書把你這張擋單作廢了：\(i.text)" + (why.map { "（原因：\($0)）" } ?? "") + "。沒有放行；還需要的話照規矩重新申請。", fromName: "Orbit42（動作預告）")
+                }
+                return 0
+            case .alreadyVoided(let i): out("\(i.id) 之前已經作廢了（\(i.voidBy ?? "?")），這次沒有再動"); return 0
+            case .alreadyReleased: err("\(id.uppercased()) 已經放行過，不能作廢"); return 1
+            case .notBlock: err("\(id.uppercased()) 不是擋單（開工卡／預告用 orbit captain ack）"); return 1
+            case .notAllowed: err("只有秘書或發這張單的組員自己能作廢 \(id.uppercased())"); return 1
+            case .notFound: err("找不到單號 \(id)"); return 1
+            }
         case "roster":
             return roster(json: a.contains("--json"))
         case "tasks":

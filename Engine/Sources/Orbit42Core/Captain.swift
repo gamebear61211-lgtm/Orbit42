@@ -223,6 +223,7 @@ public enum Captain {
            「放行！全部」只有\(owner)在卡片、終端機或手機答案卡上答的才算；你或任何 AI 用 SendMessage 傳的不算，你也只能一張一張 release，不能替\(owner)全部放行。
            其他（mv 到暫存區以外、xcodebuild archive 本機打包、defaults write、寫 ~/.claude/scripts|data、ssh 遠端 Windows 寫入）只記在你的收件匣，不推給你。
            開工卡、預告、擋下都會留在收件匣；處理過的用 "\(orbit)" captain ack <單號｜all> 標掉，鬧鐘的「未處理」只算沒 ack 的。
+           不需要了的擋單（組員自己繞過、改用別的做法）用 "\(orbit)" void <單號> --why "原因" 作廢：不是放行、不會執行，記在 board/permits/voids.jsonl，巡檢不再列；你或發單的組員自己可以作廢。擋單超過 24 小時沒放行會自動標過期。
         10. 巡檢：看板每 120 分鐘看一次，只有要你處理的事（有人卡住／待審、ctx 到門檻、有派工單卻閒太久、收件匣有沒 ack 的擋下）而且跟上次推的不一樣，才送「【巡檢時間】要處理：⋯」；沒事不送。收到時順便 "\(orbit)" captain 看收件匣（含開工卡）。
         11. ctx 自動交接：組員 ctx 到 token 門檻（board.ctxTokens，250k–1000k）會被 Stop hook 請去收尾，收尾完發 wrapup 卡、看板等它停下自動 /clear，新 context 沿用英文名、派工單自動轉給它，你不用重派。
             名冊／巡檢標「已收尾待 /clear」的人不要派新工作（派了就不會自動 /clear，看板會傳「【交接提醒】」給你）；「自動 /clear 失敗」的請\(owner)手動 /clear。

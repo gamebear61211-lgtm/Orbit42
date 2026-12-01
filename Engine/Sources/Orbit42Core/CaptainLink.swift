@@ -367,13 +367,13 @@ public enum CaptainLink {
         let full = crew.filter { $0.handover == nil && ($0.ctxTokens ?? 0) >= ctxLimit }
         let idle = crew.filter { e in openTaskSessions.contains(e.sessionId) && (e.lastActivity.map { now.timeIntervalSince($0) > idleAfter } ?? true) }.map(\.name)
         // 擋下：還沒放行、沒 ack（開工卡、不擋的預告只留收件匣，不為它們叫醒秘書）
-        let open = inbox.filter { $0.acked == nil && now.timeIntervalSince($0.at) < 86400 && $0.kind == .block && $0.released == nil }
+        let open = inbox.filter { $0.acked == nil && $0.waitingRelease(now: now) }
         var out: [String] = []
         if !stuck.isEmpty { out.append("卡住：" + stuck.joined(separator: "、")) }
         if !review.isEmpty { out.append("待審／等回答：" + review.joined(separator: "、")) }
         if !full.isEmpty { out.append("ctx 到門檻 \(ctxLimit / 1000)k：" + full.map { "\($0.name) \(($0.ctxTokens ?? 0) / 1000)k" }.joined(separator: "、")) }
         if !idle.isEmpty { out.append("有派工單卻閒置超過 30 分鐘：" + idle.joined(separator: "、")) }
-        if !open.isEmpty { out.append("擋下等放行 \(open.count) 則：" + open.map(\.id).joined(separator: "、")) }
+        if !open.isEmpty { out.append("真的在等\(LocalConfig.current.ownerName)放行 \(open.count) 則：" + open.map(\.id).joined(separator: "、")) }
         let sig = [stuck.joined(separator: ","), review.joined(separator: ","), full.map(\.name).joined(separator: ","),
                    idle.joined(separator: ","), open.map(\.id).sorted().joined(separator: ",")].joined(separator: "|")
         return (out, out.isEmpty ? "" : sig)
@@ -387,8 +387,17 @@ public enum CaptainLink {
     public static func saveAlarmSig(_ sig: String, _ url: URL) { try? sig.write(to: url, atomically: true, encoding: .utf8) }
 
     /// 安靜巡檢全文：要處理的事放最前面，再接原本的名冊摘要
-    public static func alarmQuietText(reasons: [String], full: String) -> String {
-        "【巡檢時間】要處理：" + reasons.joined(separator: "；") + "\n" + full.replacingOccurrences(of: "【巡檢時間】", with: "")
+    public static func alarmQuietText(reasons: [String], full: String, closed: [CaptainInboxItem] = []) -> String {
+        "【巡檢時間】要處理：" + reasons.joined(separator: "；") + "\n" + closedLine(closed) + full.replacingOccurrences(of: "【巡檢時間】", with: "")
+    }
+
+    /// 12-01：已過期／作廢的擋單另列一行（只是告知、不用處理、不會因為它叫醒秘書）
+    public static func closedLine(_ xs: [CaptainInboxItem]) -> String {
+        let v = xs.filter { $0.voided != nil }.map(\.id), e = xs.filter { $0.voided == nil && $0.expired != nil }.map(\.id)
+        var parts: [String] = []
+        if !v.isEmpty { parts.append("作廢 " + v.joined(separator: "、")) }
+        if !e.isEmpty { parts.append("過期 " + e.joined(separator: "、")) }
+        return parts.isEmpty ? "" : "（不用處理：已" + parts.joined(separator: "；已") + "）\n"
     }
 
     // MARK: ⑥ 秘書換哨提醒（11-10：組員到 board.ctxTokens 會自動收尾，秘書沒有；秘書不自動 /clear，只提醒一次）
@@ -433,14 +442,24 @@ public struct CaptainInboxItem: Codable, Sendable, Equatable {
     public var released: Date?            // 擋下的：放行時間
     public var used: Date?                // 放行後真的跑了
     public var acked: Date?               // 秘書處理過（orbit captain ack）：不再算「未處理」
+    public var voided: Date? = nil        // 12-01 作廢（orbit void）：不放行、不執行，巡檢不再列
+    public var voidBy: String? = nil      // 誰作廢的（名字）
+    public var voidWhy: String? = nil     // 作廢原因
+    public var expired: Date? = nil       // 12-01 擋單超過 blockWindow 沒放行：看板標過期的時間
     public init(id: String, kind: Kind, at: Date, sid: String, name: String, project: String?, kinds: [String] = [], text: String, fingerprint: String? = nil) {
         self.id = id; self.kind = kind; self.at = at; self.sid = sid; self.name = name; self.project = project; self.kinds = kinds; self.text = text; self.fingerprint = fingerprint
     }
     /// 一行（orbit captain 印）
     public var line: String {
         let f = DateFormatter(); f.dateFormat = "MM-dd HH:mm"
-        let tag = kind == .start ? "開工" : kind == .notice ? "預告" : (released == nil ? "擋下・等放行" : "已放行")
+        let tag = kind == .start ? "開工" : kind == .notice ? "預告"
+            : released != nil ? "已放行" : voided != nil ? "已作廢" : expired != nil ? "已過期" : "擋下・等放行"
         return "\(id) \(f.string(from: at)) [\(tag)] \(CaptainLink.label(name, project))：" + (kinds.isEmpty ? "" : kinds.joined(separator: "、") + "・") + text
+            + (voided != nil ? "（\(voidBy ?? "?") 作廢" + (voidWhy.map { "：\($0)" } ?? "") + "）" : "")
+    }
+    /// 真的還在等放行：擋下、沒放行、沒作廢、沒過期（blockWindow 內）
+    public func waitingRelease(now: Date) -> Bool {
+        kind == .block && released == nil && voided == nil && expired == nil && now.timeIntervalSince(at) < CaptainInbox.blockWindow
     }
 }
 
@@ -496,14 +515,78 @@ public enum CaptainInbox {
         FileManager.default.contents(atPath: dir.appendingPathComponent(id.uppercased() + ".json").path).flatMap { try? BoardJSON.decoder.decode(CaptainInboxItem.self, from: $0) }
     }
 
-    /// 7 天前的刪掉（看板刷新時順便）
+    /// 7 天前的刪掉；擋單超過 blockWindow 沒放行、沒作廢的標過期（看板刷新、巡檢時順便）
     public static func prune(now: Date) {
         for i in all() where now.timeIntervalSince(i.at) > 7 * 86400 { try? FileManager.default.removeItem(at: dir.appendingPathComponent(i.id + ".json")) }
+        expire(now: now)
     }
 
-    /// 未處理：秘書還沒 ack、而且沒送到秘書的或還在等放行的（24 小時內）
+    /// 12-01：擋單超過 blockWindow 還沒放行／作廢 ⇒ 標過期（巡檢不再列，收件匣顯示「已過期」）；回傳這次標了幾張
+    @discardableResult
+    public static func expire(now: Date) -> [CaptainInboxItem] {
+        var out: [CaptainInboxItem] = []
+        for var i in all() where i.kind == .block && i.released == nil && i.voided == nil && i.expired == nil && now.timeIntervalSince(i.at) >= blockWindow {
+            i.expired = now; save(i); out.append(i)
+        }
+        return out
+    }
+
+    /// 真的還在等放行的擋單（沒放行、沒作廢、沒過期）
+    public static func openBlocks(now: Date) -> [CaptainInboxItem] { all().filter { $0.waitingRelease(now: now) } }
+
+    /// 未處理：秘書還沒 ack、而且沒送到秘書的或還在等放行的（24 小時內）；作廢、過期的不算
     public static func pending(now: Date) -> [CaptainInboxItem] {
-        all().filter { $0.acked == nil && now.timeIntervalSince($0.at) < 86400 && (!$0.delivered || ($0.kind == .block && $0.released == nil)) }
+        all().filter { $0.acked == nil && $0.voided == nil && $0.expired == nil && now.timeIntervalSince($0.at) < blockWindow
+            && (!$0.delivered || $0.waitingRelease(now: now)) }
+    }
+
+    /// 已過期／作廢、還在最近一天內的擋單（巡檢另外列一行，只是告知，不算要處理）
+    public static func closedBlocks(now: Date) -> [CaptainInboxItem] {
+        all().filter { i in
+            guard i.kind == .block, i.released == nil, let t = i.voided ?? i.expired else { return false }
+            return now.timeIntervalSince(t) < 86400
+        }
+    }
+
+    public static var voidLog: URL {
+        if let p = TestEnv.path("ORBIT_VOID_LOG") { return URL(fileURLWithPath: p) }
+        return Captain.dir.appendingPathComponent("permits/voids.jsonl")
+    }
+
+    public enum VoidResult: Equatable, Sendable {
+        case voided(CaptainInboxItem)
+        case notFound
+        case notBlock
+        case alreadyReleased
+        case alreadyVoided(CaptainInboxItem)
+        case notAllowed
+    }
+
+    /// 12-01 作廢擋單（orbit void）：不是放行、不會執行指令；只有秘書或發這張單的那個 session 可以。
+    /// 記一筆到 board/permits/voids.jsonl（欄位同 releases.jsonl，summary 帶原因）
+    public static func void(id: String, by sid: String, byName: String, isCaptain: Bool, why: String?, now: Date) -> VoidResult {
+        guard var i = item(id) else { return .notFound }
+        guard i.kind == .block else { return .notBlock }
+        guard isCaptain || i.sid == sid else { return .notAllowed }
+        if i.released != nil { return .alreadyReleased }
+        if i.voided != nil { return .alreadyVoided(i) }
+        let w = why.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+        i.voided = now; i.voidBy = byName; i.voidWhy = w; i.acked = i.acked ?? now
+        save(i)
+        let r = ReleaseRecord(at: now, id: i.id, by: sid, byName: byName, target: i.sid,
+                              summary: i.text + (w.map { "｜作廢原因：\($0)" } ?? ""), source: "void 指令（作廢，不放行）")
+        if var d = try? BoardJSON.encoder.encode(r) {
+            d.append(0x0A)
+            try? FileManager.default.createDirectory(at: voidLog.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if let h = try? FileHandle(forWritingTo: voidLog) { _ = try? h.seekToEnd(); try? h.write(contentsOf: d); try? h.close() }
+            else { try? d.write(to: voidLog, options: .atomic) }
+        }
+        return .voided(i)
+    }
+
+    public static func voids() -> [ReleaseRecord] {
+        guard let d = FileManager.default.contents(atPath: voidLog.path) else { return [] }
+        return d.split(separator: 0x0A).compactMap { try? BoardJSON.decoder.decode(ReleaseRecord.self, from: Data($0)) }
     }
 
     /// 秘書標已處理：單號或 all（全部未處理的）；回傳標了幾筆
@@ -524,12 +607,12 @@ public enum CaptainInbox {
 
     /// 還在等放行的同一個指令（重試時不再開新單）；超過 blockWindow 的舊單不沿用，開新單
     public static func waiting(sid: String, fingerprint fp: String, now: Date) -> CaptainInboxItem? {
-        all().last { $0.kind == .block && $0.sid == sid && $0.fingerprint == fp && $0.released == nil && now.timeIntervalSince($0.at) < blockWindow }
+        all().last { $0.sid == sid && $0.fingerprint == fp && $0.waitingRelease(now: now) }
     }
 
     /// 放行：寫紀錄（releases.jsonl）。id＝nil ⇒ 這個 session 最近一張等放行的
     public static func release(id: String?, target sid: String?, by: String, byName: String, source: String, now: Date) -> CaptainInboxItem? {
-        let waiting = all().filter { $0.kind == .block && $0.released == nil && now.timeIntervalSince($0.at) < blockWindow }
+        let waiting = openBlocks(now: now)
         guard var i = id.map({ x in waiting.first { $0.id == x.uppercased() } }) ?? waiting.last(where: { $0.sid == sid }) else { return nil }
         if let sid, i.sid != sid { return nil }
         i.released = now; save(i)
