@@ -1880,7 +1880,7 @@ function teamRowsHtml() {
   const team = data.team || [], shown = teamShown();
   return shown.map(([c, i]) => {
     const wait = c.status === "卡住" && /等外部/.test(c.reason || ""), col = wait ? "var(--gray)" : ST_COL[c.status] || "var(--done)", changed = lastSt.has(c.sessionId) && lastSt.get(c.sessionId) !== c.status;
-    const sub = [wait ? "等待中" : c.status === "卡住" ? `<b>▲ 卡住</b>` : esc(c.status || ""), c.ctx != null ? `<span class="${c.ctx >= 80 ? "hi" : ""}">記憶 ${c.ctx}%</span>` : "", c.cost != null ? `<span title="今天約當 API 牌價（orbit cost 看明細）">今天 ${costText(c.cost)}</span>` : "", c.ago != null ? (c.ago < 1 ? "剛剛" : c.ago < 60 ? `${c.ago} 分鐘前` : `${Math.floor(c.ago / 60)} 小時前`) : ""].filter(Boolean).join(" · ");
+    const sub = [wait ? "等待中" : c.status === "卡住" ? `<b>▲ 卡住</b>` : esc(c.status || ""), c.where ? `<span class="where" title="這個 AI 開在哪（12-01）">${esc(c.where)}</span>` : "", c.ctx != null ? `<span class="${c.ctx >= 80 ? "hi" : ""}">記憶 ${c.ctx}%</span>` : "", c.cost != null ? `<span title="今天約當 API 牌價（orbit cost 看明細）">今天 ${costText(c.cost)}</span>` : "", c.ago != null ? (c.ago < 1 ? "剛剛" : c.ago < 60 ? `${c.ago} 分鐘前` : `${Math.floor(c.ago / 60)} 小時前`) : ""].filter(Boolean).join(" · ");
     return `<div class="row trow${c.status === "進行中" ? " live" : c.status === "卡住" ? " live wait" : ""}${c.sessionId ? " link" : ""}${changed ? " flash" : ""}${c.faded ? " faded" : ""}" data-i="${i}" data-sid="${esc(c.sessionId || "")}"${data.orderable && c.sessionId ? ` tabindex="0" role="button" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" aria-label="${esc((c.name || "") + " " + (c.doing || "") + " " + (c.status || ""))}"` : ""} title="${c.sessionId ? "點一下跳到這個 session" + (data.orderable ? "；拖動可以排順序" : "") : ""}">
       <span class="dot${c.status === "需要你" ? " pulse" : ""}" style="--c:${col}"></span>
       <span class="nm">${esc(c.name || "")}${c.doing ? `<small>${esc(c.doing)}</small>` : ""}</span><span>${c.progress != null ? c.progress + "%" : ""}</span>
@@ -2147,7 +2147,7 @@ function sessionPop(c) {
   return { level: c.status === "需要你" ? "warn" : c.status === "卡住" ? "bad" : "", sid: c.sessionId,
     html: `<div class="k">SESSION · ${esc(c.status || "")}</div><div class="head"><b>${esc(c.name || "")}</b><span style="font-size:12px;color:${ST_COL[c.status] || "var(--ink-dim)"}">${c.progress != null ? c.progress + "%" : ""}</span></div>
       ${c.progress != null ? `<div class="meter seg ramp" style="margin:0 0 6px"><b style="--p:${Math.max(0, Math.min(100, c.progress))}%"></b></div>` : ""}
-      ${ln("在做", c.doing)}${ln(c.status === "需要你" ? "問題" : "摘要", clip(c.status === "需要你" ? (c.ask || "") : (c.summary || ""), 90))}${ln("記憶", c.ctx != null ? c.ctx + "%" : null)}${ln("今天花費", c.cost != null ? costText(c.cost) + (c.costMin != null ? `・動了 ${c.costMin} 分` : "") + "（約當 API 牌價）" : null)}` };
+      ${ln("開在", c.where)}${ln("在做", c.doing)}${ln(c.status === "需要你" ? "問題" : "摘要", clip(c.status === "需要你" ? (c.ask || "") : (c.summary || ""), 90))}${ln("記憶", c.ctx != null ? c.ctx + "%" : null)}${ln("今天花費", c.cost != null ? costText(c.cost) + (c.costMin != null ? `・動了 ${c.costMin} 分` : "") + "（約當 API 牌價）" : null)}` };
 }
 /* 11-28 B 組⑤：今天花費（美金，約當 API 牌價） */
 function costText(x) { return x >= 10 ? "$" + Math.round(x) : "$" + x.toFixed(2); }

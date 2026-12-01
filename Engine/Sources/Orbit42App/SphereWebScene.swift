@@ -270,6 +270,7 @@ final class SphereWebHost: NSObject, WKNavigationDelegate, WKScriptMessageHandle
         if let d = c.detail { o["detail"] = String(d.trimmingCharacters(in: .whitespacesAndNewlines).prefix(240)) }
         if !c.subagents.isEmpty { o["subagents"] = c.subagents.count }
         if let k = c.kind { o["kind"] = k }
+        if let w = ProcTree.whereLabel(pid: c.pid, kind: c.kind) { o["where"] = w }     // 12-01：卡片標開在 Ghostty／Terminal／背景／Orbit42
         return o
     }
 
