@@ -361,6 +361,11 @@
   .trow .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .trow .nm small { color: var(--ink-dim); font-size: 11px; display: block; overflow: hidden; text-overflow: ellipsis; }
   .trow.faded .nm { opacity: .55; }      /* 完成：10 分鐘內留著、變淡 */
+  /* 12-01 Green Boss：ChatGPT（Codex）的對話另一區，只看不能點、不能拖 */
+  #gptRows .gh { display: flex; align-items: baseline; gap: 8px; margin: 10px 0 2px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 11px; letter-spacing: .08em; color: var(--ink); }
+  #gptRows .gh small { color: var(--ink-dim); font-size: 11px; letter-spacing: .04em; }
+  #gptRows .trow { cursor: default; row-gap: 2px; }
+  #gptRows .trow .sub.gsum { margin-top: 1px; white-space: normal; }
   /* 11-25 名卡拖動排序 */
   #cardTeam .k .mn { margin-left: auto; background: none; border: 0; color: var(--ink-faint); font: 13px/1 -apple-system, sans-serif; cursor: pointer; padding: 0 4px; }
   #cardTeam .k .mn ~ .x { margin-left: 4px; }
@@ -562,6 +567,7 @@
   <div class="head"><span>在線</span><b id="ns">--</b></div>
   <div class="chips" id="chips"></div>
   <div id="teamRows"></div>
+  <div id="gptRows" hidden></div>
 </div>
 
 <div class="card" id="cardSys">
@@ -1854,6 +1860,7 @@ function render() {
   $("ns").textContent = data.sessions ?? "--";
   renderTeam();
   window.paintPhoneChips?.();
+  renderChatGPT();
   drawLinks();
 }
 /* T1129212158 #4：開著 Antigravity／ChatGPT 衛星時，那一家的額度接在 Claude 下面。讀得到＝真的百分比；讀不到＝寫原因、不畫刻度（不放假數字） */
@@ -1946,6 +1953,25 @@ function renderTeam() {
   for (const c of team) if (c.sessionId) lastSt.set(c.sessionId, c.status);
   restoreTeamAnchor(anchor);
   if (keepFocus) $("teamRows").querySelector(`.trow[data-sid="${CSS.escape(keepFocus)}"]`)?.focus({ preventScroll: true });
+}
+/* 12-01 Green Boss：ChatGPT（Codex CLI）的對話另外列在 Claude 下面。只看：不算進上面的數量、沒有 data-i、點了不跳、不能拖。
+   Windows 版不送 data.chatgpt ⇒ 整區不畫 */
+const GPT_COL = { "進行中": "var(--ink)", "完成": "var(--done)", "中斷": "var(--gray)" };
+function renderChatGPT() {
+  const box = $("gptRows"); if (!box) return;
+  const list = Array.isArray(data.chatgpt) ? data.chatgpt : [], key = JSON.stringify(list);
+  if (box.dataset.k === key) return; box.dataset.k = key;
+  box.hidden = !list.length;
+  if (!list.length) { box.innerHTML = ""; return; }
+  const live = list.filter(c => c.status === "進行中").length;
+  box.innerHTML = `<div class="gh">ChatGPT<small>最近 12 小時 ${list.length} 個${live ? ` · ${live} 個進行中` : ""}</small></div>` + list.map(c => {
+    const ago = c.ago == null ? "" : c.ago < 1 ? "剛剛" : c.ago < 60 ? `${c.ago} 分鐘前` : `${Math.floor(c.ago / 60)} 小時前`;
+    const sub = [esc(c.status || ""), c.project ? esc(c.project) : "", ago].filter(Boolean).join(" · ");
+    return `<div class="row trow gpt${c.status === "進行中" ? " live" : ""}${c.status === "完成" ? " faded" : ""}" title="ChatGPT 的對話（只看，點了不會跳過去）">
+      <span class="dot" style="--c:${GPT_COL[c.status] || "var(--gray)"}"></span>
+      <span class="nm">${esc(c.title || "")}${c.doing ? `<small>交辦：${esc(c.doing)}</small>` : ""}</span><span></span>
+      <div class="sub">${sub}</div>${c.summary ? `<div class="sub gsum">最後回覆：${esc(c.summary)}</div>` : ""}</div>`;
+  }).join("");
 }
 /* v5 ② 拉線：卡片和球之間畫一條「從球邊出發、轉個角、接到卡片」的細線 */
 const projV = new THREE.Vector3();

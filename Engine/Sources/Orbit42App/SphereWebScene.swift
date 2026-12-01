@@ -451,6 +451,9 @@ final class SphereWebHost: NSObject, WKNavigationDelegate, WKScriptMessageHandle
         if let a = SphereAudit.latest() { o["audit"] = a }
         if let c = SphereCool42.read() { o["cool"] = c }        // 11-23 Keng：cool42 面板併進球體（風扇、時脈降頻、吃 CPU 的程式、風扇模式）       // 11-22 Keng：自檢原子環（流量架構自檢的優化建議，不是用量）
         o["auditBusy"] = SphereAudit.busy
+        // 12-01 Green Boss：ChatGPT（Codex CLI）的對話另外一區，不算進 Claude 的卡（讀 ~/.codex，10 秒快取）；沒有就不送
+        let gpt = CodexSessions.cached()
+        if !gpt.isEmpty { o["chatgpt"] = gpt }
         Self.addExtra(&o, SphereEmbed.extraTeam?() ?? [])
         if let q = SphereEmbed.extraQuota?(), !q.isEmpty { o["brainQuota"] = q }
         // v4 A：秘書最後一句（網頁判斷是不是回覆剛交辦的事）
