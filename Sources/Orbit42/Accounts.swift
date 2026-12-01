@@ -31,7 +31,8 @@ enum Accounts {
         Provider(id: "claude", name: "Claude", company: "Anthropic", cli: "claude", login: "claude auth login",
                  install: "curl -fsSL https://claude.ai/install.sh | bash"),
         Provider(id: "codex", name: "ChatGPT", company: "OpenAI", cli: "codex", login: "codex login",
-                 install: "npm install -g @openai/codex"),
+                 // 12-01：裝完也在 ~/.local/bin 放捷徑（跟 claude 同一個地方），一般終端機也找得到；已經有同名檔就不動
+                 install: #"npm install -g @openai/codex && mkdir -p ~/.local/bin && { [ -e ~/.local/bin/codex ] || ln -s "$(npm prefix -g)/bin/codex" ~/.local/bin/codex; }"#),
         // Antigravity CLI (replaced Gemini CLI in 2026-05) has no separate login command: the first run signs in with Google
         Provider(id: "gemini", name: "Antigravity", company: "Google", cli: "agy", login: "agy", install: nil),
         // 12-02 T1202131111：xAI 官方 Grok Build（docs.grok.com/build）。登入後存 ~/.grok/auth.json；免費帳號實測可用
@@ -74,7 +75,7 @@ enum Accounts {
     static func shell(_ cmd: String) -> String {
         let p = Process(), pipe = Pipe()
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        p.arguments = ["-lc", cmd]
+        p.arguments = ["-lc", Pty.pathFix + cmd]      // 12-01：跟衛星終端機同一套 PATH，不然裝在 npm bin 的 codex 會被當成沒裝
         var env = ProcessInfo.processInfo.environment
         for k in env.keys where k == "CLAUDECODE" || k.hasPrefix("CLAUDE_CODE_") { env[k] = nil }
         ShellEnv.apply(&env)            // 12-03：PATH 寫在 .zshrc 的人（nvm、~/.local/bin）也看得到

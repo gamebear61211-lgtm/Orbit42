@@ -13,6 +13,10 @@ final class Pty: @unchecked Sendable {
     var onData: (Data) -> Void = { _ in }
     var onExit: (Int32) -> Void = { _ in }
 
+    /// 12-01 Green Boss「orbit42 的 chatgpt 登入不進去」：`npm install -g @openai/codex` 裝進 npm 自己的 bin（nvm 那層），
+    /// 那裡不一定在 PATH（nvm 沒在 .zprofile 載入時）⇒ 裝好了卻「command not found: codex」。每個指令前補上 npm 的 bin（加在最後，使用者自己的 PATH 優先）
+    static let pathFix = #"command -v npm >/dev/null 2>&1 && export PATH="$PATH:$(npm prefix -g 2>/dev/null)/bin"; "#
+
     /// Runs `command` through the user's login zsh (so PATH, nvm, etc. match a normal terminal).
     /// 目前的行列數（iPhone App 照這個大小鏡像顯示，不然手機上的畫面會亂折行）
     private(set) var size = (cols: 0, rows: 0)
@@ -31,7 +35,7 @@ final class Pty: @unchecked Sendable {
         ShellEnv.apply(&env)            // 12-03 T1203042955：衛星裡的 zsh -l 也帶平常終端機的 PATH
         for (k, v) in extra { env[k] = v }
         let shell = "/bin/zsh"
-        let argv: [UnsafeMutablePointer<CChar>?] = [strdup(shell), strdup("-l"), strdup("-c"), strdup(command), nil]
+        let argv: [UnsafeMutablePointer<CChar>?] = [strdup(shell), strdup("-l"), strdup("-c"), strdup(Pty.pathFix + command), nil]
         let envp: [UnsafeMutablePointer<CChar>?] = env.map { strdup("\($0.key)=\($0.value)") } + [nil]
         let dir = strdup(cwd)
         defer { argv.forEach { free($0) }; envp.forEach { free($0) }; free(dir) }
