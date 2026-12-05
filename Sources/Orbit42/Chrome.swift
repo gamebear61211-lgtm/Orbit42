@@ -6,7 +6,12 @@ import Darwin
 @MainActor
 final class ChromeBrowser {
     static let shared = ChromeBrowser()
-    static var appURL: URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") }
+    /// 用哪一支瀏覽器（12-05：優先 Chrome for Testing／Chromium，不跟 Google Chrome 共用身分；見 ChromeApp.swift）。
+    /// 每次要開無頭 Chrome 時重新找（refreshApp）⇒ 裝好 Chrome for Testing 後不用重開 Orbit42
+    private static var chosen: ChromeApp?
+    static var app: ChromeApp? { if chosen == nil { chosen = ChromeApp.resolve() }; return chosen }
+    static func refreshApp() { chosen = ChromeApp.resolve() }
+    static var appURL: URL? { app?.url }
     private(set) var pid: pid_t = 0
     private var toChrome: Int32 = -1, fromChrome: Int32 = -1
     private var nextID = 0
@@ -18,23 +23,21 @@ final class ChromeBrowser {
 
     /// 這台裝的 Chrome 大版本（看 App 的版本號）
     static var major: String {
-        let v = Bundle(url: appURL ?? URL(fileURLWithPath: "/"))?.infoDictionary?["CFBundleShortVersionString"] as? String ?? "140"
-        return String(v.split(separator: ".").first ?? "140")
+        ChromeApp.major(app?.version)
     }
     /// 一般 Mac 版 Chrome 的身分字串（不含 Headless）
     static var desktopUA: String { "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/\(major).0.0.0 Safari/537.36" }
     static var brands: [[String: String]] { [["brand": "Chromium", "version": major], ["brand": "Google Chrome", "version": major], ["brand": "Not.A/Brand", "version": "99"]] }
 
-    static var profile: String {
-        ProcessInfo.processInfo.environment["ORBIT_CHROME_PROFILE"]
-            ?? NSHomeDirectory() + "/Library/Application Support/Orbit42/Chrome"
-    }
+    /// Google Chrome ⇒ Orbit42/Chrome（照舊）；Chrome for Testing／Chromium ⇒ Orbit42/ChromeTesting（原因見 ChromeApp.profile）
+    static var profile: String { ChromeApp.profile(for: app?.kind ?? .googleChrome) }
 
     /// 已經開著就直接回 true
     func start() -> Bool {
         if pid > 0 { return true }
         if ChromeGoogleLogin.shared.proc?.isRunning == true { return false }     // 正在用同一個設定檔登入 Google：等那個視窗關掉
-        guard let app = Self.appURL else { return false }
+        Self.refreshApp()
+        guard let app = Self.app else { return false }
         try? FileManager.default.createDirectory(atPath: Self.profile, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         var a: [Int32] = [0, 0], b: [Int32] = [0, 0]
         guard pipe(&a) == 0 else { return false }
@@ -52,7 +55,7 @@ final class ChromeBrowser {
         var attr: posix_spawnattr_t?
         posix_spawnattr_init(&attr)
         posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT))
-        let exe = app.appendingPathComponent("Contents/MacOS/Google Chrome").path
+        let exe = app.executable.path
         // 11-26：無頭 Chrome 預設自稱 HeadlessChrome，Google 會擋登入 ⇒ 用一般 Chrome 的身分（頁面上再用 setUserAgentOverride 補上品牌資料）
         let args = [exe, "--headless=new", "--remote-debugging-pipe", "--user-data-dir=" + Self.profile, "--no-first-run", "--no-default-browser-check",
                     "--user-agent=" + Self.desktopUA, "--hide-scrollbars=false", "--force-device-scale-factor=3", "--window-size=1000,800", "about:blank"]
@@ -65,7 +68,7 @@ final class ChromeBrowser {
         close(readEnd); close(writeEnd)
         guard rc == 0 else { close(writeMine); close(readMine); OrbitLog.restore("無頭 Chrome 開不起來 posix_spawn=\(rc)"); return false }
         pid = p; toChrome = writeMine; fromChrome = readMine
-        OrbitLog.restore("無頭 Chrome 啟動 pid \(p)；設定檔鎖在 \(ChromeGoogleLogin.lockOwner(Self.profile).map(String.init) ?? "沒人")")
+        OrbitLog.restore("無頭 Chrome（\(app.kind.rawValue)）啟動 pid \(p)；設定檔鎖在 \(ChromeGoogleLogin.lockOwner(Self.profile).map(String.init) ?? "沒人")")
         _ = fcntl(writeMine, F_SETNOSIGPIPE, 1)
         let fd = readMine, me = p
         Thread.detachNewThread {
