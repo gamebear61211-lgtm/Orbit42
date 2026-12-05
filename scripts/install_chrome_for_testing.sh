@@ -36,11 +36,14 @@ TMP=$(mktemp -d "$ROOT/.dl.XXXXXX")
 curl -fL --retry 2 -o "$TMP/cft.zip" "$URL"
 ditto -x -k "$TMP/cft.zip" "$TMP/x"
 NEW="$TMP/x/chrome-$PLAT/Google Chrome for Testing.app"
-# 驗：Google 簽的、bundle id 對、跑得起來
-codesign --verify --deep --strict "$NEW" || { say "簽章驗不過，不裝"; mv "$TMP" "$HOME/.Trash/cft-bad-$(date +%s)"; exit 1; }
+# 驗：bundle id 對、版本對、跑得起來。
+# 不驗 codesign：Mac 版 CfT 官方本來就只有 ad-hoc（linker-signed、沒有 Team ID），codesign --verify 一定失敗（12-05 實測）；
+# 來源可信度靠 https 從 storage.googleapis.com（Google 官方）下載。
 id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$NEW/Contents/Info.plist")
 [[ "$id" == com.google.chrome.for.testing ]] || { say "bundle id 是 $id，不對"; mv "$TMP" "$HOME/.Trash/cft-bad-$(date +%s)"; exit 1; }
-"$NEW/Contents/MacOS/Google Chrome for Testing" --version || { say "跑不起來"; mv "$TMP" "$HOME/.Trash/cft-bad-$(date +%s)"; exit 1; }
+got=$("$NEW/Contents/MacOS/Google Chrome for Testing" --version) || { say "跑不起來"; mv "$TMP" "$HOME/.Trash/cft-bad-$(date +%s)"; exit 1; }
+[[ "$got" == *" $VER"* ]] || { say "版本是「$got」，不是 $VER"; mv "$TMP" "$HOME/.Trash/cft-bad-$(date +%s)"; exit 1; }
+say "驗過：$got"
 
 mkdir -p "$DEST"
 mv "$TMP/x/chrome-$PLAT" "$DEST/"
