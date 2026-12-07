@@ -152,7 +152,7 @@ public enum CaptainLink {
     static let opaqueRule = "包裝指令（看不出要跑什麼）"
     public static let internalRule = "orbit 內部指令"
     /// AI 可以用的子指令；其他都是給 hook 或人用的
-    static let aiCommands: Set<String> = ["card", "task", "tasks", "roster", "captain", "asks", "b1", "names", "role", "release", "preview-check", "caps", "web", "guard", "help", "3d", "front", "cool"]   // cool：12-06 溫度風扇守門員（= cool42 指令；改風扇只寫設定檔或要 sudo）。front：T1202160349 唯讀，看 front.log 最近幾次換前景。3d：T1130215434 給使用者看 3D／圖片（含 --replace、--close），只動自己衛星的面板。sat 不在這裡：只有秘書能開新衛星（satGate）
+    static let aiCommands: Set<String> = ["card", "task", "tasks", "roster", "captain", "asks", "b1", "names", "role", "release", "preview-check", "caps", "web", "guard", "help", "3d", "front", "cool", "void"]   // cool：12-06 溫度風扇守門員（= cool42 指令；改風扇只寫設定檔或要 sudo）。front：T1202160349 唯讀，看 front.log 最近幾次換前景。3d：T1130215434 給使用者看 3D／圖片（含 --replace、--close），只動自己衛星的面板。sat 不在這裡：只有秘書能開新衛星（satGate）
     /// T1201223327（Keng 12-01「只讓秘書能開新衛星，組員不行」）：orbit sat 不放進 aiCommands，照內部指令擋；
     /// 看板的秘書（CaptainStore.captain 的 sessionId）跑 ⇒ pass（hook 本來就不擋秘書）；其他組員 ⇒ ticket（照舊擋、走放行單）；
     /// 讀不到是誰（hook 沒帶 session_id）⇒ deny，不可因為沒有身分就整段不檢查而放行。指令裡沒有 orbit sat ⇒ nil（不管）
