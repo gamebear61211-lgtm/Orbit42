@@ -14,16 +14,44 @@ public enum Caller {
         guard SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: pid] as CFDictionary, [], &code) == errSecSuccess, let code,
               SecRequirementCreateWithString(requirement as CFString, [], &req) == errSecSuccess, let req else { return false }
         if SecCodeCheckValidity(code, [], req) == errSecSuccess { return true }
-        // Claude Code 自己更新後舊版檔案被刪、程序還在跑：讀不到檔就驗不了 ⇒ 改看核心記的身分（比較弱，只在檔案不在時用）
-        return !FileManager.default.fileExists(atPath: exe(pid)) && kernelIdentity(pid).map { $0 == ("com.anthropic.claude-code", "Q6L2SF6YDW") } == true
+        return trustKernel(diskIsRunning: diskIsRunning(pid), kernel: kernelIdentity(pid))
     }
-    /// 核心記的簽章身分（識別碼、團隊）；簽章無效就 nil
+    /// Claude Code 自己更新後，舊版程序還在跑、硬碟上那一份卻已經不是它：
+    ///   ① 檔案被刪（versions/2.1.332 清掉）；
+    ///   ② 同一個路徑換成新版（ClaudeCode.app/Contents/MacOS/claude 是跟 versions/<新版> 的硬連結，更新時整個換掉）。
+    /// 12-07 Gate25 衛星（bg-spare，2.1.334 開到 12-06 還在跑）就是 ②：路徑還在、驗的是新版檔案 ⇒ 對不上，
+    /// 舊版只看「檔案在不在」不會退回核心身分 ⇒ 使用者在那個視窗打「放行！」被當成不是 Claude Code。
+    /// 只有「硬碟上的不是正在跑的那份」才改看核心記的身分（比較弱）；檔案還是它卻驗不過（假簽章）照樣不認。
+    static func trustKernel(diskIsRunning: Bool, kernel: (String, String)?) -> Bool {
+        !diskIsRunning && kernel.map { $0 == ("com.anthropic.claude-code", "Q6L2SF6YDW") } == true
+    }
+    /// 執行檔路徑上的檔案是不是這個程序正在跑的那一份（比核心記的 cdhash 和檔案簽章裡的 cdhash）
+    static func diskIsRunning(_ pid: Int32) -> Bool {
+        let path = exe(pid)
+        guard !path.isEmpty, FileManager.default.fileExists(atPath: path) else { return false }
+        guard let k = kernelCDHash(pid) else { return true }            // 問不到核心 ⇒ 當成是同一份（不放寬）
+        return diskCDHashes(path).contains { $0.prefix(k.count) == k }
+    }
+    static func kernelCDHash(_ pid: Int32) -> Data? {
+        guard let csops = csopsFn else { return nil }
+        var b = [UInt8](repeating: 0, count: 20)
+        guard csops(pid, 5, &b, b.count) == 0, b.contains(where: { $0 != 0 }) else { return nil }   // CS_OPS_CDHASH
+        return Data(b)
+    }
+    /// 檔案簽章裡所有雜湊種類的 cdhash；沒簽章／讀不到＝空
+    static func diskCDHashes(_ path: String) -> [Data] {
+        var sc: SecStaticCode?, info: CFDictionary?
+        guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &sc) == errSecSuccess, let sc,
+              SecCodeCopySigningInformation(sc, [], &info) == errSecSuccess, let d = info as? [String: Any] else { return [] }
+        return ((d[kSecCodeInfoCdHashes as String] as? [Data]) ?? []) + [d[kSecCodeInfoUnique as String] as? Data].compactMap { $0 }
+    }
+    typealias CSOps = @convention(c) (Int32, UInt32, UnsafeMutableRawPointer?, Int) -> Int32
+    static let csopsFn: CSOps? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "csops").map { unsafeBitCast($0, to: CSOps.self) }
+    /// 核心記的簽章身分（識別碼、團隊）；簽章無效或只是 ad-hoc 簽就 nil
     static func kernelIdentity(_ pid: Int32) -> (String, String)? {
-        typealias F = @convention(c) (Int32, UInt32, UnsafeMutableRawPointer?, Int) -> Int32
-        guard let h = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "csops") else { return nil }
-        let csops = unsafeBitCast(h, to: F.self)
+        guard let csops = csopsFn else { return nil }
         var flags: UInt32 = 0
-        guard csops(pid, 0, &flags, 4) == 0, flags & 1 == 1 else { return nil }       // CS_OPS_STATUS、CS_VALID
+        guard csops(pid, 0, &flags, 4) == 0, flags & 1 == 1, flags & 2 == 0 else { return nil }   // CS_OPS_STATUS、CS_VALID、非 CS_ADHOC
         func text(_ op: UInt32) -> String? {
             var b = [UInt8](repeating: 0, count: 1024)
             guard csops(pid, op, &b, b.count) == 0 else { return nil }
