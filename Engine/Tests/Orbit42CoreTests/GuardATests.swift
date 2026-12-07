@@ -89,6 +89,41 @@ import Testing
             #expect(Caller.kernelIdentity(p).map { $0 == ("com.anthropic.claude-code", "Q6L2SF6YDW") } == true)
         }
     }
+    /// 12-07 Gate25 衛星：bg-spare 程序跑的是更新前的舊版、執行檔路徑已換成新版 ⇒ 要認得；其他情況照擋
+    @Test func staleClaudeBinary() throws {
+        let claude = ("com.anthropic.claude-code", "Q6L2SF6YDW")
+        #expect(Caller.trustKernel(diskIsRunning: false, kernel: claude), "舊版還在跑、檔案已換掉或刪掉 ⇒ 看核心身分")
+        #expect(!Caller.trustKernel(diskIsRunning: true, kernel: claude), "檔案就是正在跑的那份卻驗不過（假簽章）⇒ 不認")
+        #expect(!Caller.trustKernel(diskIsRunning: false, kernel: nil), "核心說簽章無效／ad-hoc ⇒ 不認")
+        #expect(!Caller.trustKernel(diskIsRunning: false, kernel: ("com.anthropic.claude-code", "AAAAAAAAAA")), "團隊不對 ⇒ 不認")
+        #expect(!Caller.trustKernel(diskIsRunning: false, kernel: ("com.example.fake", "Q6L2SF6YDW")), "識別碼不對 ⇒ 不認")
+
+        // 真的程序：跑起來之後把同一個路徑換成別的執行檔（Claude Code 更新換 ClaudeCode.app 裡的硬連結就是這樣）
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("stale-\(getpid())-\(UUID().uuidString.prefix(6))")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let exe = dir.appendingPathComponent("claude"), next = dir.appendingPathComponent("claude.new")
+        try FileManager.default.copyItem(atPath: "/bin/sleep", toPath: exe.path)
+        try FileManager.default.copyItem(atPath: "/bin/cat", toPath: next.path)
+        let p = Process(); p.executableURL = exe; p.arguments = ["30"]
+        try p.run()
+        defer { p.terminate(); p.waitUntilExit() }
+        // 整套平行跑時子程序可能還沒準備好（路徑、cdhash 還問不到）：最多等 3 秒
+        var ready = false
+        for _ in 0..<60 where !ready { ready = Caller.diskIsRunning(p.processIdentifier); if !ready { Thread.sleep(forTimeInterval: 0.05) } }
+        #expect(ready, "剛開起來：檔案就是它")
+        #expect(rename(next.path, exe.path) == 0)
+        #expect(!Caller.diskIsRunning(p.processIdentifier), "同一個路徑換成別的檔 ⇒ 不是它了")
+        #expect(!Caller.isClaude(p.processIdentifier), "不是 Claude Code 的程序，檔案換掉也不會因此被認成 Claude")
+        #expect(Caller.diskIsRunning(getpid()), "自己（測試程序）檔案沒動")
+
+        // bg-spare 衛星：hook 的父程序就是登記在 sessions 檔的 bg-spare 程序 ⇒ 認；AI 用 Bash 叫（中間隔一層 shell）⇒ 不認
+        let spare = getppid()
+        #expect(Caller.hookOK(sid: "gate25", parent: spare, sessions: [(spare, "gate25")]))
+        #expect(!Caller.hookOK(sid: "gate25", parent: getpid(), sessions: [(spare, "gate25")]), "父程序是 shell ⇒ 不是使用者打的")
+        // orbit 子指令：shell → bg-spare 往上找得到這個 session
+        #expect(Caller.realSession(startingAt: getpid(), records: [spare: "gate25"], isClaude: { $0 == spare }) == "gate25")
+    }
     @Test func guardOff() throws {
         let now = Date()
         #expect(GuardOff.valid(now + 1700, now: now) && !GuardOff.valid(now - 1, now: now) && !GuardOff.valid(now + 7200, now: now))
