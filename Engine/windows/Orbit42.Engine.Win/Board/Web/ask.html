@@ -28,7 +28,7 @@
   .side:disabled { opacity: .25; cursor: default; } .side:disabled:hover { background: transparent; }
   body.open .side { display: block; visibility: hidden; } body.open.multi .side { visibility: visible; }
   /* 卡片左右留白一律留給箭頭（題數變了選項不移動、箭頭不蓋文字）；捲軸改細（6px）、兩側對稱預留，要捲時內容不被擠出右緣 */
-  #card { display: none; scrollbar-gutter: stable both-edges; width: var(--w, 560px); max-height: calc(var(--maxh, 100000px) - var(--slot) - 2px); overflow-y: auto; padding: 10px 26px 6px; }
+  #card { display: none; scrollbar-gutter: stable both-edges; width: var(--w, 560px); max-height: calc(var(--maxh, 100000px) - var(--slot) - 2px); overflow-y: auto; overflow-x: hidden; padding: 10px 26px 6px; }      /* 12-05：要捲時 WebKit 把 both-edges 左側那 6px 算進內容寬 ⇒ 卡片能被橫向捲 6px（觸控板橫滑會偏）；關掉橫向捲動 */
   #card::-webkit-scrollbar { width: 6px; } #card::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
   /* 縮起＝32 方位羅盤（11-25 Keng）：深色綠、淺色紅，中間空心圓放題數。只轉 transform（各自一層，不重畫）；點得到的範圍是固定的圓 */
   :root { --pk: #4fc36a; } :root[data-theme="light"] { --pk: #d7261b; }

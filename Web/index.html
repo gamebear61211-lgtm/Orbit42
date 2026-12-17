@@ -568,7 +568,7 @@ window.orbitMirror = (cols, rows) => {
 };
 function paintHead() {
   const s = sats.get(active)?.data; if (!s) return;
-  $("pName").textContent = s.name; $("pState").textContent = `${s.brainLabel}${s.job ? " · 背景 session（關掉只關檢視）" : ""} · ${s.cwd}`;
+  $("pName").textContent = s.name; $("pState").textContent = `${s.brainLabel}${s.job ? " · 背景 session（關掉只關檢視）" : s.mode === "fg" ? " · 前景（Orbit42 重開會跟著關，重開後接回同一段對話）" : ""} · ${s.cwd}`;
 }
 function closePanel() { $("panel").classList.remove("on"); active = null; }
 $("bClose").onclick = () => { closePanel(); if (TERM_ONLY) post({ action: "hide" }); };

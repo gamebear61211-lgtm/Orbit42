@@ -146,7 +146,7 @@ struct CaptainQuietTests {
         var acked = notice; acked.id = "NBBBB"; acked.acked = t0
         let a = CaptainLink.alarmActions(r, openTaskSessions: ["閒閒"], inbox: [block, notice, acked], ctxLimit: 250_000, now: t0)
         let all = a.reasons.joined(separator: "；")
-        for k in ["卡住：卡卡", "待審／等回答：審審", "ctx 到門檻 250k：滿滿 300k", "閒置超過 30 分鐘：閒閒", "擋下等放行 1 則：BAAAA"] {
+        for k in ["卡住：卡卡", "待審／等回答：審審", "ctx 到門檻 250k：滿滿 300k", "閒置超過 30 分鐘：閒閒", "放行 1 則：BAAAA"] {
             #expect(all.contains(k))
         }
         #expect(!all.contains("預告"))

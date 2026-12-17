@@ -151,7 +151,7 @@ struct MainView: View {
                 List {
                     if let satError { Text(satError).foregroundStyle(.red).font(.callout) }
                     if sats.isEmpty && satError == nil { Text("Mac 上的 Orbit42 現在沒有開著的衛星").foregroundStyle(.secondary) }
-                    ForEach(sats) { s in
+                    ForEach(sats.filter { !$0.onMac }) { s in
                         NavigationLink(value: s) {
                             HStack {
                                 Circle().fill(s.state == "busy" ? Color.okAccent : s.state == "exited" ? .gray : Color.okGreen).frame(width: 8, height: 8)
@@ -165,6 +165,25 @@ struct MainView: View {
                         }
                     }
                     .onMove { from, to in move(from, to) }      // 長按拖動；跟球體的戰情清單同一份順序
+                    // T1130161110：Mac 終端機（Ghostty）裡開的組員不是衛星，手機照樣列出來；點進去看它在 Mac 上的視窗
+                    let onMac = sats.filter(\.onMac)
+                    if !onMac.isEmpty {
+                        Section {
+                            ForEach(onMac) { s in
+                                NavigationLink(value: s) {
+                                    HStack {
+                                        Circle().fill(Color.gray).frame(width: 8, height: 8)
+                                        VStack(alignment: .leading) {
+                                            if s.captain { Text("秘書").font(.headline).foregroundStyle(secretaryInk).padding(.horizontal, 8).background(Capsule().fill(secretaryColor)) }
+                                            else { Text(s.head ?? s.name).font(.headline) }
+                                            if let w = s.work { Text(w).font(.subheadline).lineLimit(1) }
+                                            Text(s.macWin != nil ? "\(s.name) · Mac 終端機 · 點開看視窗" : "\(s.name) · Mac 終端機 · " + (s.macMsg ?? "")).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                        }
+                                    }
+                                }
+                            }
+                        } header: { Text("Mac 終端機裡的（不是衛星，看得到 Mac 視窗）") }
+                    }
                     Section {
                         Text(link.isDemo ? "示範模式" : "已連到 \(link.host):\(link.port)").font(.footnote).foregroundStyle(.secondary)
                         if !link.isDemo {
@@ -176,7 +195,9 @@ struct MainView: View {
                     }
                 }
                 .navigationTitle("衛星")
-                .navigationDestination(for: Sat.self) { s in TermScreen(link: link, sat: s, want: $wantTab).id(s.id) }
+                .navigationDestination(for: Sat.self) { s in
+                    if s.onMac { MacSessionScreen(link: link, sat: s).id(s.id) } else { TermScreen(link: link, sat: s, want: $wantTab).id(s.id) }
+                }
                 .refreshable { await loadSats() }
             }
             .tabItem { Label("衛星", systemImage: "terminal") }.tag(1)
@@ -200,16 +221,17 @@ struct MainView: View {
                 Task {
                     await loadSats()
                     if let s = sats.first(where: { $0.sessionId == sid }) { tab = 1; path = [s] }
-                    else { js(sphere.web, "window.karaToast", ["這個 session 不是 Orbit42 的衛星，要在 Mac 上看"]) }
+                    else { js(sphere.web, "window.karaToast", ["這個 session 手機找不到。下拉衛星清單重新整理，或到 Mac 上看"]) }
                 }
             }
         }
     }
 
-    func stateText(_ s: String) -> String { ["busy": "工作中", "open": "開著", "idle": "還沒啟動", "exited": "已結束"][s] ?? s }
+    func stateText(_ s: String) -> String { ["busy": "工作中", "open": "開著", "idle": "還沒啟動", "exited": "已結束", "mac": "Mac 終端機"][s] ?? s }
 
     private func move(_ from: IndexSet, _ to: Int) {
-        sats.move(fromOffsets: from, toOffset: to)
+        var a = sats.filter { !$0.onMac }; a.move(fromOffsets: from, toOffset: to)      // 拖動的是衛星那一段（Mac 終端機的另列）
+        sats = a + sats.filter(\.onMac)
         moved = Date()
         let ids = sats.compactMap(\.sessionId)
         guard !link.isDemo, !ids.isEmpty else { return }
@@ -398,3 +420,22 @@ extension Color {
 // 秘書：深色護眼綠 #4fc36a、淺色紅 #d7261b，跟 Mac 同款；綠底用深字
 let secretaryColor = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .okGreen : .okRed })
 let secretaryInk = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.05, alpha: 1) : .white })
+
+/// T1130161110：Mac 終端機（Ghostty）裡的組員：有找到它的視窗就看那個視窗（可點、可打字，跟「Mac 視窗」分頁同一套）；找不到就講原因
+struct MacSessionScreen: View {
+    let link: MacLink, sat: Sat
+    var body: some View {
+        Group {
+            if let w = sat.macWin { WindowScreen(link: link, window: w) }
+            else {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("\(sat.name) 是 Mac 終端機裡開的，不是 Orbit42 衛星").font(.headline)
+                    Text(sat.macMsg?.isEmpty == false ? sat.macMsg! : "Mac 上找不到它的終端機視窗").foregroundStyle(.secondary)
+                    Text("要在手機看：到 Mac 的 Orbit42 選單打開「手機可以看和操作這台 Mac 的視窗」，再回來下拉重新整理。").font(.callout)
+                    Spacer()
+                }.padding()
+            }
+        }
+        .navigationTitle(sat.captain ? "秘書" : sat.head ?? sat.name).navigationBarTitleDisplayMode(.inline)
+    }
+}

@@ -1,4 +1,5 @@
 import WebKit
+import Orbit42App
 import AppKit
 import Orbit42Core
 
@@ -64,8 +65,11 @@ final class TermWindowView: NSView {
         addSubview(clip)
 
         // 11-23 Keng「衛星終端機也要毛玻璃半透明」：最底層是 macOS 原生模糊材質，透出後面的球體；標題列和終端機底色都半透明
-        glass.blendingMode = .withinWindow
+        glass.blendingMode = GlassMode.on ? .behindWindow : .withinWindow      // 12-18 玻璃模式：主視窗透明 ⇒ 直接模糊桌布
         glass.material = .popover          // 11-23：hudWindow 太霧，popover 比較透
+        NotificationCenter.default.addObserver(forName: GlassMode.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.glass.blendingMode = GlassMode.on ? .behindWindow : .withinWindow }
+        }
         glass.state = .active
         glass.autoresizingMask = [.width, .height]
         clip.addSubview(glass)

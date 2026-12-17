@@ -103,8 +103,9 @@ extension CaptainInbox {
         case .allOpen:
             // 只放按下這一刻已經在等的（所有 session）；每張照單張放行寫一筆紀錄、一樣 30 分鐘一次。不留任何「一直開著」的狀態，之後的新單照擋
             // T1210014519：秘書 ack 過的不算；push 類過時的（那個 commit 已不在本機分支／已推上去）先自動結案，不再列（12-10 BCSQE 還被列進勾選卡）
+            // 12-01 0009：作廢、過期的也不算（openBlocks）
             closeStalePushes(now: now)
-            let xs = all().filter { $0.kind == .block && $0.released == nil && $0.acked == nil && now.timeIntervalSince($0.at) < blockWindow }
+            let xs = openBlocks(now: now).filter { $0.acked == nil }
             guard !xs.isEmpty else { return miss("沒有單可放") }
             // 11-28 Keng：對外的（部署、LINE、GitHub⋯）不直接放，改發多選答案卡讓他勾（ReleasePick）；只動本機的照放
             let local = xs.filter { !ReleasePick.isOutward($0) }, outward = xs.filter(ReleasePick.isOutward)
@@ -141,6 +142,6 @@ extension CaptainInbox {
         }
     }
     static func open(_ sid: String, _ now: Date) -> [CaptainInboxItem] {
-        all().filter { $0.kind == .block && $0.sid == sid && $0.released == nil && now.timeIntervalSince($0.at) < blockWindow }
+        openBlocks(now: now).filter { $0.sid == sid }
     }
 }

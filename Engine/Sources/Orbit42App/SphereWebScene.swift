@@ -62,7 +62,12 @@ final class SphereWebHost: NSObject, WKNavigationDelegate, WKScriptMessageHandle
             unsafeBitCast(method_getImplementation(m), to: SetBool.self)(web, occ, false)
         }
         web.navigationDelegate = self
-        let q = [desk ? "desk=1" : nil, orbit ? "orbit=1" : nil].compactMap { $0 }.joined(separator: "&")
+        let q = [desk ? "desk=1" : nil, orbit ? "orbit=1" : nil, orbit && GlassMode.on ? "glass=1" : nil].compactMap { $0 }.joined(separator: "&")
+        if orbit {      // 12-18 玻璃模式：App 選單切換時免重載，直接換 html.glass
+            NotificationCenter.default.addObserver(forName: GlassMode.changed, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { _ = self?.web.evaluateJavaScript("document.documentElement.classList.toggle('glass', \(GlassMode.on))") }
+            }
+        }
         web.load(URLRequest(url: URL(string: "\(WebSchemeHandler.scheme)://web/sphere.html\(q.isEmpty ? "" : "?" + q)")!))
         model.start()
         model.objectWillChange.sink { [weak self] _ in self?.schedule() }.store(in: &subs)
@@ -270,6 +275,7 @@ final class SphereWebHost: NSObject, WKNavigationDelegate, WKScriptMessageHandle
         if let d = c.detail { o["detail"] = String(d.trimmingCharacters(in: .whitespacesAndNewlines).prefix(240)) }
         if !c.subagents.isEmpty { o["subagents"] = c.subagents.count }
         if let k = c.kind { o["kind"] = k }
+        if let w = ProcTree.whereLabel(pid: c.pid, kind: c.kind) { o["where"] = w }     // 12-01：卡片標開在 Ghostty／Terminal／背景／Orbit42
         return o
     }
 
@@ -450,6 +456,9 @@ final class SphereWebHost: NSObject, WKNavigationDelegate, WKScriptMessageHandle
         if let a = SphereAudit.latest() { o["audit"] = a }
         if let c = SphereCool42.read() { o["cool"] = c }        // 11-23 Keng：cool42 面板併進球體（風扇、時脈降頻、吃 CPU 的程式、風扇模式）       // 11-22 Keng：自檢原子環（流量架構自檢的優化建議，不是用量）
         o["auditBusy"] = SphereAudit.busy
+        // 12-01 使用者：ChatGPT（Codex CLI）的對話另外一區，不算進 Claude 的卡（讀 ~/.codex，10 秒快取）；沒有就不送
+        let gpt = CodexSessions.cached()
+        if !gpt.isEmpty { o["chatgpt"] = gpt }
         Self.addExtra(&o, SphereEmbed.extraTeam?() ?? [])
         if let q = SphereEmbed.extraQuota?(), !q.isEmpty { o["brainQuota"] = q }
         // v4 A：秘書最後一句（網頁判斷是不是回覆剛交辦的事）

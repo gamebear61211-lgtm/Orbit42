@@ -1,5 +1,6 @@
 import AppKit
 import Orbit42App
+import Orbit42Core
 import ApplicationServices
 import LocalAuthentication
 import ScreenCaptureKit
@@ -31,24 +32,58 @@ final class MacWindows: NSObject, NSMenuItemValidation {
     func installMenu() {
         let i = NSMenuItem(title: "手機可以看和操作這台 Mac 的視窗", action: #selector(toggle), keyEquivalent: "")
         i.target = self; _ = EditMenu.addAppItem(i)
+        askAgainAfterRestart()
+    }
+    /// 12-01 使用者「改成重開後自動跳 Touch ID」：上次是開著的 ⇒ 重開後自己跳系統驗證問要不要再開。
+    /// 開關本身照舊只在記憶體、照舊要本人 Touch ID／密碼才打得開；存檔的只是「上次想開著」，AI 改它也只會多跳一次驗證，開不了
+    private static let wantKey = "macWindows.wantOn"
+    private static var prefs: UserDefaults { UserDefaults(suiteName: AppPrefs.suite) ?? .standard }
+    private func askAgainAfterRestart() {
+        guard ProcessInfo.processInfo.environment["ORBIT_OFFSCREEN"] == nil, Self.prefs.bool(forKey: Self.wantKey), !Self.on else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in MainActor.assumeIsolated {
+            self?.turnOn(reason: "Orbit42 重開了：讓手機繼續看和操作這台 Mac 的視窗")      // 按取消＝這次先關著，下次重開再問；要不再問就從選單關掉
+        } }
     }
     func validateMenuItem(_ i: NSMenuItem) -> Bool { i.state = Self.enabled ? .on : .off; return true }
     @objc private func toggle() {
-        if Self.on { Self.on = false; shots = [:]; wins = []; return OrbitWindow.shared.toast("手機不能看這台 Mac 的視窗了") }
+        if Self.on {
+            Self.on = false; shots = [:]; wins = []; Self.prefs.set(false, forKey: Self.wantKey)     // 自己從選單關掉 ⇒ 重開後不再問
+            return OrbitWindow.shared.toast("手機不能看這台 Mac 的視窗了")
+        }
+        turnOn(reason: "讓手機可以看和操作這台 Mac 的視窗")
+    }
+    private func turnOn(reason: String) {
         let ctx = LAContext(); ctx.localizedCancelTitle = "取消"
-        ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "讓手機可以看和操作這台 Mac 的視窗") { ok, _ in
+        ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in
             DispatchQueue.main.async { MainActor.assumeIsolated {
-                guard ok else { return }
-                Self.on = true
+                guard ok, !Self.on else { return }
+                Self.on = true; Self.prefs.set(true, forKey: Self.wantKey)
                 if !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() }
                 _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-                OrbitWindow.shared.toast("手機可以看和操作這台 Mac 的視窗，Orbit42 重開就自動關")
+                OrbitWindow.shared.toast("手機可以看和操作這台 Mac 的視窗了；Orbit42 重開後會再用 Touch ID 問你要不要繼續開")
             } }
         }
     }
     private var blocked: String? {
         if !Self.enabled { return "Mac 上的 Orbit42 選單還沒打開「手機可以看和操作這台 Mac 的視窗」" }
         if !CGPreflightScreenCaptureAccess() { return "Mac 還沒給 Orbit42「螢幕錄製」權限" }
+        return nil
+    }
+
+    /// T1130161110（11-30 Keng「手機上只看得到秘書，其他終端機偵測不到」）：不是衛星的 Claude session（Ghostty 前景開的）
+    /// 用終端機標題找它的 Mac 視窗。keys 由具體到寬鬆（工作標題、「名字-」）；開關沒開或沒權限就回原因
+    func find(_ keys: [String]) -> (id: Int?, msg: String?) {
+        if let b = blocked { return (nil, b) }
+        refreshList()
+        let id = Self.pick(wins.map { (Int($0.id), $0.title) }, keys: keys)
+        return (id, id == nil ? "Mac 上找不到它的終端機視窗（可能收在別的桌面）" : nil)
+    }
+    /// 終端機標題是「◐ 」或「✳ 」開頭＋工作標題（或「名字-在做的事」）；照 keys 順序找第一個對得上的
+    nonisolated static func pick(_ wins: [(id: Int, title: String)], keys: [String]) -> Int? {
+        func body(_ t: String) -> String { t.hasPrefix("◐ ") || t.hasPrefix("✳ ") ? String(t.dropFirst(2)) : t }
+        for k in keys where k.count >= 2 {
+            if let w = wins.first(where: { body($0.title).hasPrefix(k) }) { return w.id }
+        }
         return nil
     }
 

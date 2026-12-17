@@ -47,7 +47,7 @@ Legacy.migrateDefaults()
 // 原本沒有一個內部子指令認得 --help：orbit migrate --help 會真的搬檔、orbit emit --help 會真的送狀態）
 if let sub = args.first, !CaptainLink.aiCommands.contains(sub), args.dropFirst().contains(where: { $0 == "--help" || $0 == "-h" }) {
     let internalHelp: [String: String] = [
-        "sat": "用法：orbit sat new <claude|chatgpt|antigravity|grok> [--cwd 資料夾] [--name 名字]（只有秘書能開新衛星）",
+        "sat": "用法：orbit sat new <claude|chatgpt|antigravity|grok> [--cwd 資料夾] [--name 名字] [--fg]（只有秘書能開新衛星；--fg＝Claude 開前景，碰得到鑰匙圈／模擬器／別的 App，但 Orbit42 重開會跟著關）",
         "migrate": "用法：orbit migrate [--dry-run]   舊資料夾複製到新資料夾（合併不覆蓋）",
         "cost": "用法：orbit cost [--today|--week|--days N] [--json]｜orbit cost tasks [--days N]｜orbit cost weekly [--save]",
         "usage": "用法：orbit usage [--json]   匿名使用統計",
@@ -65,12 +65,13 @@ if let sub = args.first, !CaptainLink.aiCommands.contains(sub), args.dropFirst()
 // 11-29 Keng「加 orbit 指令，讓 AI 能替我開衛星」：orbit sat new <claude|chatgpt|antigravity|grok> [--cwd 資料夾] [--name 名字]
 // 寫請求給 Orbit42（SatRequest），等它開好回報；Orbit42 沒在跑就說沒開成
 if args.first == "sat" {
-    let usage = "用法：orbit sat new <claude|chatgpt|antigravity|grok> [--cwd 資料夾] [--name 名字]\n"
+    let usage = "用法：orbit sat new <claude|chatgpt|antigravity|grok> [--cwd 資料夾] [--name 名字] [--fg]\n  --fg：Claude 開前景衛星（不帶＝背景 session）。前景碰得到鑰匙圈、DNS、xcodebuild、模擬器、launchctl、點得到別的 App；代價是 Orbit42 重開會跟著關\n"
     guard args.count >= 3, args[1] == "new", let brain = SatRequest.brain(args[2]) else { FileHandle.standardError.write(Data(usage.utf8)); exit(2) }
-    var cwd: String?, name: String?, i = 3
+    var cwd: String?, name: String?, fg = false, i = 3
     while i < args.count {
         let k = args[i], v = i + 1 < args.count ? args[i + 1] : nil
-        if k == "--cwd", let v { cwd = v; i += 2 } else if k == "--name", let v { name = v; i += 2 }
+        if k == "--fg" { fg = true; i += 1 }      // 12-11 T1211204145
+        else if k == "--cwd", let v { cwd = v; i += 2 } else if k == "--name", let v { name = v; i += 2 }
         else { FileHandle.standardError.write(Data(("看不懂的參數：\(k)\n" + usage).utf8)); exit(2) }
     }
     if let c = cwd {
@@ -79,7 +80,7 @@ if args.first == "sat" {
         guard FileManager.default.fileExists(atPath: full, isDirectory: &isDir), isDir.boolValue else { FileHandle.standardError.write(Data("沒有這個資料夾：\(full)\n".utf8)); exit(1) }
         cwd = full
     }
-    let r = SatRequest(brain: brain, cwd: cwd, name: SatRequest.cleanName(name))
+    let r = SatRequest(brain: brain, cwd: cwd, name: SatRequest.cleanName(name), fg: fg ? true : nil)
     do { try r.write() } catch { FileHandle.standardError.write(Data("寫不進請求：\(error)\n".utf8)); exit(1) }
     guard let got = SatRequest.waitReply(r.id) else {
         print("沒開成：Orbit42 沒在跑，或還是不會這個指令的舊版（8 秒內沒回應）")
@@ -232,8 +233,10 @@ if args.first == "title" {
     //   使用者打「放行！」／「放行！<單號>」＝放行這個 session 被擋下的指令（寫 board/permits/releases.jsonl）
     // 收尾後只有使用者本人又下指令才不自動 /clear；其他 session／看板的訊息回一段「交接中」提醒（T1026230337）
     // 放行只認「放行！」開頭（ReleaseWord，Keng 11-25）；其他話不記任何放行。其他 session／系統訊息（needsStart 擋掉的 <…> 標籤）不算。
+    var hookRejected = false
     let release: CaptainInbox.Decision = {
-        guard event == "UserPromptSubmit", let sid, CaptainLink.needsStart(prompt: prompt), Caller.isHook(of: sid) else { return .none }
+        guard event == "UserPromptSubmit", let sid, CaptainLink.needsStart(prompt: prompt) else { return .none }
+        guard Caller.isHook(of: sid) else { hookRejected = true; return .none }
         return CaptainInbox.typedPrompt(sid: sid, prompt: prompt ?? "", who: NicknameStore.get(sid)?.name ?? "使用者", now: Date())
     }()
     let handoverNote = event == "UserPromptSubmit" ? sid.flatMap { Handover.noteNewPrompt(sid: $0, prompt: prompt) } : nil
@@ -263,7 +266,12 @@ if args.first == "title" {
                 + "請把上面的明細照抄回報給使用者。之後才出現的新單不算，照樣要再放行。"
         case .recorded(let k): return "使用者事先放行了：\(k)（30 分鐘內、一次）。"
         case .missed(let m): return m
-        case .none: if ReleaseWord.nearMiss(p) { return "這句沒有放行任何東西。" + ReleaseWord.how + "。" }
+        case .none:
+            // 11-30 T1130160355：像放行的話被身分檢查擋下時要講出來（以前默默變成開工卡，AI 和使用者都不知道為什麼沒放）
+            if hookRejected, ReleaseWord.parse(p) != .none {
+                return "這句「放行！」沒有生效：Orbit42 認不出這次 hook 是這個 session 的 Claude Code 叫的（記在 board/guard/identity.jsonl）。不要重試、不要繞過；用 SendMessage 告訴秘書，請秘書核對使用者原文後 orbit release。"
+            }
+            if ReleaseWord.nearMiss(p) { return "這句沒有放行任何東西。" + ReleaseWord.how + "。" }
         }
         guard CaptainStore.captain()?.sessionId != sid, !LocalConfig.current.skipsKickoff(cwd: cwdPath ?? "") else { return nil }
         let last = CaptainLink.lastPrompt(sid)
@@ -648,7 +656,7 @@ if args.first == "seccheck" {
     exit(SecCheckCLI.run(args, orbit: URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.path))
 }
 
-if ["captain", "roster", "task", "tasks", "release"].contains(args.first ?? "") {
+if ["captain", "roster", "task", "tasks", "release", "void"].contains(args.first ?? "") {
     exit(CaptainCLI.run(args, orbit: URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.path))
 }
 

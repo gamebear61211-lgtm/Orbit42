@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import Orbit42Core
 
 /// Who draws a tty on screen: a terminal app directly, or a tmux server (then look at its clients).
 enum TTYHost: Equatable {
@@ -28,6 +29,25 @@ enum ProcTree {
             p = parent
         }
         return .unknown
+    }
+
+    /// 12-01 使用者「分類我這台電腦上開了 terminal 還是 ghostty，讓我能看到」：卡片上標這個 AI 開在哪
+    /// 背景 session＝「背景」、Orbit42 自己的衛星＝「Orbit42」；其他從 AI 的程序往上找是哪個終端機 App 開的
+    static func whereLabel(pid: pid_t, kind: String?) -> String? {
+        if kind == "bg" || kind == "board" { return SatMode.whereLabel(kind: kind, host: nil) }
+        guard pid > 1 else { return nil }
+        var p = pid
+        for _ in 0..<16 {
+            if let path = exePath(p) {
+                if path.contains("/Ghostty.app/") { return "Ghostty" }
+                if path.contains("/Terminal.app/") { return "Terminal" }
+                if path.contains("/iTerm.app/") { return "iTerm" }
+                if path.contains("/Orbit42.app/") { return SatMode.whereLabel(kind: kind, host: "Orbit42") }   // 12-11：Orbit42 裡的互動 session＝前景衛星
+            }
+            guard let parent = kinfo(p)?.kp_eproc.e_ppid, parent > 1 else { break }
+            p = parent
+        }
+        return nil
     }
 
     /// cwd of the foreground process group on the tty (what the shell/AI is "in").

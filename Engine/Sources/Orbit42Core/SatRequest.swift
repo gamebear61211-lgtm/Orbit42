@@ -10,9 +10,12 @@ public struct SatRequest: Codable, Equatable, Sendable {
     public var cwd: String?
     public var name: String?
     public var at: Date
+    /// 12-11 T1211204145：--fg 開「前景」Claude 衛星（Orbit42 直接開 claude，不走 claude --bg）。
+    /// 舊版 App 不認得這欄會照舊開背景；沒帶（nil）＝背景（11-24 學長的設計不動）
+    public var fg: Bool?
 
-    public init(id: String = UUID().uuidString.prefix(8).lowercased(), brain: String, cwd: String? = nil, name: String? = nil, at: Date = Date()) {
-        self.id = id; self.brain = brain; self.cwd = cwd; self.name = name; self.at = at
+    public init(id: String = UUID().uuidString.prefix(8).lowercased(), brain: String, cwd: String? = nil, name: String? = nil, at: Date = Date(), fg: Bool? = nil) {
+        self.id = id; self.brain = brain; self.cwd = cwd; self.name = name; self.at = at; self.fg = fg
     }
 
     /// 測試：ORBIT_SATREQ_DIR 換資料夾（螢幕外測試的 App 才不會搶走真的 Orbit42 的請求）
@@ -79,5 +82,26 @@ public struct SatRequest: Codable, Equatable, Sendable {
         }
         try? FileManager.default.removeItem(at: req)
         return nil
+    }
+}
+
+/// 12-11 T1211204145：Claude 衛星開前景還是背景。
+/// 背景（claude --bg ＋ attach）：Orbit42 重開／更新／當掉只關檢視，session 照跑（11-24 學長的設計，預設）。
+/// 前景（直接開 claude）：碰得到鑰匙圈、DNS、xcodebuild、模擬器、launchctl、能點別的 App（Logic）；
+/// 代價是 Orbit42 一重開就跟著關（重開後用 --resume 接回同一段對話，但跑到一半的工作會斷）。
+public enum SatMode: String, Sendable {
+    case foreground = "fg", background = "bg"
+    /// 要不要走背景：只有 Claude 有背景模式；測試（螢幕外）一律直接開；要了前景就直接開
+    public static func of(brain: String, fg: Bool, backgroundAvailable: Bool) -> SatMode {
+        brain == "claude" && backgroundAvailable && !fg ? .background : .foreground
+    }
+    /// 衛星面板／回報用的字
+    public var label: String { self == .foreground ? "前景（Orbit42 重開會跟著關，重開後接回同一段對話）" : "背景 session（關掉只關檢視）" }
+    /// 看板「開在哪」：背景 session 由 kind 判斷；Orbit42 視窗裡的互動 session＝前景衛星
+    public static func whereLabel(kind: String?, host: String?) -> String? {
+        if kind == "bg" { return "背景" }
+        if kind == "board" { return "Orbit42" }
+        guard let host else { return nil }
+        return host == "Orbit42" ? "Orbit42 前景" : host
     }
 }

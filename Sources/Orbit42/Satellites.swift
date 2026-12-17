@@ -38,6 +38,7 @@ final class Satellite: @unchecked Sendable {
     let cwd: String
     var command: String
     let attachedJob: String?          // background Claude session we attached to (not started by Orbit42)
+    var foreground = false            // 12-11 T1211204145：orbit sat new claude --fg 開的前景 Claude 衛星（重開照樣開前景）
     var pty: Pty?
     var exited: Int32?
     var lastOutput = Date.distantPast
@@ -117,6 +118,7 @@ final class Satellite: @unchecked Sendable {
         let state = exited != nil ? "exited" : pty == nil ? "idle" : Date().timeIntervalSince(lastOutput) < 3 ? "busy" : "open"
         var o: [String: Any] = ["id": id, "name": name, "brain": brain.rawValue, "brainLabel": brain.label, "cwd": cwd, "state": state]
         if let j = attachedJob { o["job"] = j }
+        if brain == .claude { o["mode"] = (attachedJob == nil ? SatMode.foreground : SatMode.background).rawValue }
         if let e = exited { o["exit"] = e }
         return o
     }

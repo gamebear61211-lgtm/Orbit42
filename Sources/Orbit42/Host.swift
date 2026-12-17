@@ -338,7 +338,22 @@ final class Host: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
                 let x = (a.element["sessionId"] as? String).flatMap { at[$0] } ?? .max, y = (b.element["sessionId"] as? String).flatMap { at[$0] } ?? .max
                 return (x, a.offset) < (y, b.offset)
             }.map(\.element)
-            return (try? JSONSerialization.data(withJSONObject: sorted)) ?? Data("[]".utf8)
+            // T1130161110：組員多半是 Ghostty 前景開的 claude（不是 Orbit42 衛星）⇒ 一樣列出來（state＝"mac"），排最後；
+            // 手機點它＝看它在 Mac 上的終端機視窗（要 Mac 打開「手機可以看和操作這台 Mac 的視窗」，沒開就回原因）
+            let have = Set(list.compactMap { $0["sessionId"] as? String })
+            let others: [[String: Any]] = MainActor.assumeIsolated {
+                NicknameStore.liveSessions().filter { !have.contains($0.sessionId) }.map { r in
+                    let name = NicknameStore.get(r.sessionId)?.name ?? "Claude", l = SphereEmbed.label(r.sessionId)
+                    let m = MacWindows.shared.find([l?.line, name + "-"].compactMap { $0 })
+                    var o: [String: Any] = ["id": "mac-sess|" + r.sessionId, "name": name, "brain": "claude", "brainLabel": "Claude", "state": "mac",
+                                            "sessionId": r.sessionId, "macMsg": m.msg ?? ""]
+                    if let w = m.id { o["macWin"] = w }
+                    if let l { o["head"] = l.head; o["work"] = l.work }
+                    if let c = cap, r.sessionId == c { o["captain"] = true }
+                    return o
+                }
+            }
+            return (try? JSONSerialization.data(withJSONObject: sorted + others)) ?? Data("[]".utf8)
         }
         SphereEmbed.remoteScreen = { [weak self] id, from, size in
             let o: [String: Any]? = MainActor.assumeIsolated {
@@ -411,8 +426,12 @@ final class Host: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             let n = (counter[brain] ?? 0) + 1; counter[brain] = n
             let cwd = (m["cwd"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory()
             let name = SatRequest.cleanName(m["name"] as? String) ?? "\(brain.label) \(n)"      // 11-29：orbit sat new --name
-            if brain == .claude, Self.useBackground { openBackground(name: name, cwd: cwd); lastNew = (brain, name, nil); return }
+            // 12-11 T1211204145：fg＝前景衛星（直接開），其餘 Claude 照舊背景
+            if SatMode.of(brain: brain.rawValue, fg: m["fg"] as? Bool == true, backgroundAvailable: Self.useBackground) == .background {
+                openBackground(name: name, cwd: cwd); lastNew = (brain, name, nil); return
+            }
             let s = Satellite(id: UUID().uuidString.prefix(8).lowercased(), name: name, brain: brain, cwd: cwd, command: brain.command)
+            s.foreground = brain == .claude
             add(s); onOpen(s.id); lastNew = (brain, name, s.id)
         case "attach":
             guard let job = m["job"] as? String else { return }
@@ -689,6 +708,7 @@ final class Host: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             if let job = s.attachedJob { var e = ["job": job, "name": s.name, "cwd": s.cwd]; addWeb(&e, id); addModel(&e, id); out.append(e); continue }
             guard let p = s.pty else { continue }
             var e = ["brain": s.brain.rawValue, "name": s.name, "cwd": s.cwd]
+            if s.foreground { e["fg"] = "1" }      // 12-11 T1211204145：前景衛星重開後照樣開前景
             if s.brain == .claude, let r = recs.first(where: { $0.pid == p.pid || Self.parent(of: $0.pid) == p.pid }) { e["sid"] = r.sessionId; e["cwd"] = r.cwd }
             if s.brain != .claude, let c = conversation(s, pid: p.pid) ?? s.conv { e["conv"] = c }   // 11-29 S2：Antigravity／ChatGPT 記對話 id
             addWeb(&e, id); addModel(&e, id)
@@ -782,12 +802,15 @@ final class Host: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             // 11-24：衛星開了還沒講話就關掉，Claude Code 不會留對話紀錄，--resume 會「No conversation found」直接結束 ⇒ 有紀錄才接回
             let sid = brain == .claude && e["sid"].map(hasTranscript) == true ? e["sid"] : nil
             // 11-24：以前直接開的 Claude 衛星，重開時改成背景 session 接回（之後再重開就不會被關掉）
-            if brain == .claude, Self.useBackground { openBackground(name: name, cwd: cwd, resume: sid); continue }
+            // 12-11 T1211204145：記成前景的（fg）照樣直接開前景接回，不轉背景
+            let fg = e["fg"] == "1"
+            if SatMode.of(brain: brain.rawValue, fg: fg, backgroundAvailable: Self.useBackground) == .background { openBackground(name: name, cwd: cwd, resume: sid); continue }
             // 11-29 S2：Antigravity／ChatGPT 有記到對話、紀錄也還在 ⇒ 用官方參數接回；接不回（一開就結束）自動改開新的
             let conv = brain != .claude ? e["conv"].flatMap { brain.hasConversation($0) ? $0 : nil } : nil
             let cmd = sid.map { brain.command + " --resume " + $0 } ?? conv.map(brain.resumeCommand) ?? brain.command
             let s = Satellite(id: UUID().uuidString.prefix(8).lowercased(), name: name, brain: brain, cwd: cwd, command: cmd)
             if let conv { s.conv = conv; s.fallback = brain.command; OrbitLog.restore("\(name)：接回 \(brain.label) 對話 \(conv)") }
+            s.foreground = fg && brain == .claude
             add(s); onOpen(s.id); reopenWeb(e, sat: s.id); reopenModel(e, sat: s.id)
         }
     }
@@ -876,13 +899,15 @@ final class Host: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             var m: [String: Any] = ["action": "new", "brain": brain.rawValue]
             if let cwd { m["cwd"] = cwd }
             if let n = r.name { m["name"] = n }
+            let fg = r.fg == true && brain == .claude
+            if fg { m["fg"] = true }
             FrontLog.note("orbit sat new \(brain.rawValue)", who: r.name)      // T1202160349
             lastNew = nil
             userContentController(WKUserContentController(), didReceive: FakeMessage(m))
             let name = lastNew?.1 ?? brain.label
             print("sat request \(r.id) → \(brain.rawValue) \(name) \(lastNew?.2 ?? "bg")"); fflush(stdout)
             SatRequest.reply(r.id, ok: true, message: "已在 Orbit42 開一顆 \(brain.label) 衛星：\(name)（\(cwd ?? NSHomeDirectory())）"
-                             + (brain == .claude && Self.useBackground ? "；Claude 走背景 session，幾秒後出現在球上" : "") + trustNote)
+                             + (brain == .claude && Self.useBackground ? (fg ? "；前景衛星：碰得到鑰匙圈／模擬器／別的 App，Orbit42 重開會跟著關（重開後接回同一段對話）" : "；Claude 走背景 session，幾秒後出現在球上") : "") + trustNote)
         }
     }
     /// 每秒：忙過就記下（之後停了＝待審）、狀態變了叫球體重推、每 5 秒看一次對話 id

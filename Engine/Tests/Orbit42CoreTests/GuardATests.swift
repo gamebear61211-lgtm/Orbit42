@@ -34,7 +34,7 @@ import Testing
         func blocked(_ c: String) -> Bool { CaptainLink.hits(c, rules: []).contains { $0.rule.name == CaptainLink.internalRule } }
         for c in ["title", "permit", "guard-push", "brief", "emit done", "statusline"] { for p in ["orbit", "\"/a b/bin/orbit\"", "./orbit", "exec orbit", "command orbit"] { #expect(blocked("echo '{}' | \(p) \(c)"), "\(p) \(c)") } }
         #expect(blocked("sh -c 'orbit title'"))
-        for c in ["card --doing x", "captain", "task add --to a --text title", "asks withdraw all", "names", "release BABCD", "roster", "b1 read", "preview-check 'orbit title'", "--help", "guard status", "front --last 10", "front --json"] { #expect(!blocked("orbit \(c)"), "\(c)") }
+        for c in ["card --doing x", "captain", "task add --to a --text title", "asks withdraw all", "names", "release BABCD", "void BABCD --why x", "roster", "b1 read", "preview-check 'orbit title'", "--help", "guard status", "front --last 10", "front --json"] { #expect(!blocked("orbit \(c)"), "\(c)") }
         #expect(!blocked("grep -n 'orbit title' a") && !blocked("git commit -m 'orbit title'"))
     }
     /// T1201223327：orbit sat 只有秘書能開；組員走放行單；讀不到身分要擋
@@ -62,16 +62,33 @@ import Testing
     @Test func identity() {
         #expect(Caller.isInstalled(exe: "/i/orbit", argv0: "/i/orbit", installed: "/i/orbit"))
         #expect(!Caller.isInstalled(exe: "/tmp/copy", argv0: "/tmp/copy", installed: "/i/orbit") && !Caller.isInstalled(exe: "/i/orbit", argv0: "/tmp/link", installed: "/i/orbit"))
+        // 11-30 T1130160355：舊 hook 路徑（ShoWork42/bin/showork）是指到裝好那份的符號連結 ⇒ 算本尊；指到別處、不是連結、別的路徑都不算
+        let leg = "/old/bin/showork"
+        #expect(Caller.isInstalled(exe: "/i/orbit", argv0: leg, installed: "/i/orbit", legacy: leg, linkTarget: { $0 == leg ? "/i/orbit" : nil }))
+        #expect(!Caller.isInstalled(exe: "/i/orbit", argv0: leg, installed: "/i/orbit", legacy: leg, linkTarget: { _ in "/tmp/evil" }))
+        #expect(!Caller.isInstalled(exe: "/i/orbit", argv0: leg, installed: "/i/orbit", legacy: leg, linkTarget: { _ in nil }))
+        #expect(!Caller.isInstalled(exe: "/i/orbit", argv0: "/tmp/link", installed: "/i/orbit", legacy: leg, linkTarget: { _ in "/i/orbit" }))
+        #expect(!Caller.isInstalled(exe: "/tmp/copy", argv0: leg, installed: "/i/orbit", legacy: leg, linkTarget: { _ in "/i/orbit" }))
+        // 真的檔案系統：暫存資料夾做一個符號連結
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent("orbit-legacy-\(getpid())")
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        let real = d.appendingPathComponent("orbit").path, link = d.appendingPathComponent("showork").path
+        FileManager.default.createFile(atPath: real, contents: Data())
+        try? FileManager.default.removeItem(atPath: link)
+        try? FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: real)
+        #expect(Caller.isInstalled(exe: real, argv0: link, installed: real, legacy: link))
+        #expect(!Caller.isInstalled(exe: real, argv0: real + "x", installed: real, legacy: link))
+        try? FileManager.default.removeItem(at: d)
         // 假的 sessions 檔登記成自己的 shell：簽章不對就往上找
         #expect(Caller.realSession(startingAt: getpid(), records: [getpid(): "fake"], isClaude: { _ in false }) == nil)
         #expect(Caller.realSession(startingAt: getpid(), records: [getpid(): "real"], isClaude: { $0 == getpid() }) == "real")
         #expect(!Caller.isClaude(getpid()))
         // 判斷規則：簽章失敗不可直接判否，要落到後備（12-15 舊版檔案被刪的秘書 session）
-        let real = ("com.anthropic.claude-code", "Q6L2SF6YDW")
+        let realID = ("com.anthropic.claude-code", "Q6L2SF6YDW")
         #expect(Caller.decide(signatureOK: true, exeExists: true, kernel: nil))
         #expect(Caller.decide(signatureOK: true, exeExists: false, kernel: nil))
-        #expect(!Caller.decide(signatureOK: false, exeExists: true, kernel: real), "檔案還在但簽章不對：不放寬")
-        #expect(Caller.decide(signatureOK: false, exeExists: false, kernel: real), "檔案被刪＋核心身分對：認得")
+        #expect(!Caller.decide(signatureOK: false, exeExists: true, kernel: realID), "檔案還在但簽章不對：不放寬")
+        #expect(Caller.decide(signatureOK: false, exeExists: false, kernel: realID), "檔案被刪＋核心身分對：認得")
         #expect(!Caller.decide(signatureOK: false, exeExists: false, kernel: ("com.anthropic.claude-code", "XXXXXXXXXX")), "團隊不對")
         #expect(!Caller.decide(signatureOK: false, exeExists: false, kernel: ("com.evil.claude", "Q6L2SF6YDW")), "識別碼不對")
         #expect(!Caller.decide(signatureOK: false, exeExists: false, kernel: nil), "核心沒有有效身分")
@@ -80,6 +97,51 @@ import Testing
             #expect(Caller.isClaude(p))
             #expect(Caller.kernelIdentity(p).map { $0 == ("com.anthropic.claude-code", "Q6L2SF6YDW") } == true)
         }
+    }
+    /// 12-07 Gate25 衛星：bg-spare 程序跑的是更新前的舊版、執行檔路徑已換成新版 ⇒ 要認得；其他情況照擋
+    /// 12-10 背景 session（claude bg）碰不到 trustd：真的 Claude Code 驗出 -67061、連 Apple 的程式都驗不過 ⇒ 看核心身分；驗得了的環境照舊嚴格
+    @Test func bgSessionCannotVerify() {
+        let claude = ("com.anthropic.claude-code", "Q6L2SF6YDW")
+        #expect(Caller.trustKernel(diskIsRunning: true, canVerify: false, kernel: claude), "背景 session：驗不了 ⇒ 核心身分")
+        #expect(!Caller.trustKernel(diskIsRunning: true, canVerify: true, kernel: claude), "驗得了卻對不上 ⇒ 不認（假簽章）")
+        #expect(!Caller.trustKernel(diskIsRunning: true, canVerify: false, kernel: nil), "簽章無效／ad-hoc ⇒ 不認")
+        #expect(!Caller.trustKernel(diskIsRunning: true, canVerify: false, kernel: ("com.anthropic.claude-code", "AAAAAAAAAA")), "團隊不對 ⇒ 不認")
+        #expect(!Caller.trustKernel(diskIsRunning: true, canVerify: false, kernel: ("com.example.fake", "Q6L2SF6YDW")), "識別碼不對 ⇒ 不認")
+        #expect(Caller.trustWorks, "前景（跑測試這裡）驗得了簽章")
+    }
+    @Test func staleClaudeBinary() throws {
+        let claude = ("com.anthropic.claude-code", "Q6L2SF6YDW")
+        #expect(Caller.trustKernel(diskIsRunning: false, kernel: claude), "舊版還在跑、檔案已換掉或刪掉 ⇒ 看核心身分")
+        #expect(!Caller.trustKernel(diskIsRunning: true, kernel: claude), "檔案就是正在跑的那份卻驗不過（假簽章）⇒ 不認")
+        #expect(!Caller.trustKernel(diskIsRunning: false, kernel: nil), "核心說簽章無效／ad-hoc ⇒ 不認")
+        #expect(!Caller.trustKernel(diskIsRunning: false, kernel: ("com.anthropic.claude-code", "AAAAAAAAAA")), "團隊不對 ⇒ 不認")
+        #expect(!Caller.trustKernel(diskIsRunning: false, kernel: ("com.example.fake", "Q6L2SF6YDW")), "識別碼不對 ⇒ 不認")
+
+        // 真的程序：跑起來之後把同一個路徑換成別的執行檔（Claude Code 更新換 ClaudeCode.app 裡的硬連結就是這樣）
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("stale-\(getpid())-\(UUID().uuidString.prefix(6))")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let exe = dir.appendingPathComponent("claude"), next = dir.appendingPathComponent("claude.new")
+        try FileManager.default.copyItem(atPath: "/bin/sleep", toPath: exe.path)
+        try FileManager.default.copyItem(atPath: "/bin/cat", toPath: next.path)
+        let p = Process(); p.executableURL = exe; p.arguments = ["30"]
+        try p.run()
+        defer { p.terminate(); p.waitUntilExit() }
+        // 整套平行跑時子程序可能還沒準備好（路徑、cdhash 還問不到）：最多等 3 秒
+        var ready = false
+        for _ in 0..<60 where !ready { ready = Caller.diskIsRunning(p.processIdentifier); if !ready { Thread.sleep(forTimeInterval: 0.05) } }
+        #expect(ready, "剛開起來：檔案就是它")
+        #expect(rename(next.path, exe.path) == 0)
+        #expect(!Caller.diskIsRunning(p.processIdentifier), "同一個路徑換成別的檔 ⇒ 不是它了")
+        #expect(!Caller.isClaude(p.processIdentifier), "不是 Claude Code 的程序，檔案換掉也不會因此被認成 Claude")
+        #expect(Caller.diskIsRunning(getpid()), "自己（測試程序）檔案沒動")
+
+        // bg-spare 衛星：hook 的父程序就是登記在 sessions 檔的 bg-spare 程序 ⇒ 認；AI 用 Bash 叫（中間隔一層 shell）⇒ 不認
+        let spare = getppid()
+        #expect(Caller.hookOK(sid: "gate25", parent: spare, sessions: [(spare, "gate25")]))
+        #expect(!Caller.hookOK(sid: "gate25", parent: getpid(), sessions: [(spare, "gate25")]), "父程序是 shell ⇒ 不是使用者打的")
+        // orbit 子指令：shell → bg-spare 往上找得到這個 session
+        #expect(Caller.realSession(startingAt: getpid(), records: [spare: "gate25"], isClaude: { $0 == spare }) == "gate25")
     }
     @Test func guardOff() throws {
         let now = Date()

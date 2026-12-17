@@ -52,16 +52,17 @@ final class ChromeGoogleLogin: NSObject {
     func open(url: String, then: (() -> Void)? = nil) {
         if let then { after = then }
         if let p = proc, p.isRunning { NSRunningApplication(processIdentifier: p.processIdentifier)?.activateCompat(); return }
-        guard let app = ChromeBrowser.appURL else { return OrbitWindow.shared.toast("這台 Mac 沒有裝 Google Chrome") }
+        // 12-05：登入視窗跟無頭 Chrome 必須是同一支（同一個設定檔、同一把 cookie 金鑰）；用 Chrome for Testing 時視窗也是它，不會佔到 Google Chrome 的身分
+        guard let app = ChromeBrowser.app else { return OrbitWindow.shared.toast("這台 Mac 沒有裝 Chrome（Chrome for Testing 或 Google Chrome）") }
         // 同一個設定檔同時只能給一支 Chrome 用：先關掉衛星背後的無頭 Chrome（衛星網頁之後重新載入時會自己再開）
         ChromeBrowser.shared.quit()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { MainActor.assumeIsolated { self.launch(app, url: url) } }
     }
 
-    private func launch(_ app: URL, url: String) {
+    private func launch(_ app: ChromeApp, url: String) {
         try? FileManager.default.createDirectory(atPath: ChromeBrowser.profile, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let p = Process()
-        p.executableURL = app.appendingPathComponent("Contents/MacOS/Google Chrome")
+        p.executableURL = app.executable
         p.arguments = Self.arguments(profile: ChromeBrowser.profile, url: url)
         p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
         p.terminationHandler = { _ in

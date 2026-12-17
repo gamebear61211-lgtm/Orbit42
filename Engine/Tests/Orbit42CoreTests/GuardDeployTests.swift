@@ -117,6 +117,24 @@ struct GuardDeployTests {
         setenv("ORBIT_PREVIEW_RULES", f.path, 1); defer { unsetenv("ORBIT_PREVIEW_RULES") }
         let r = CaptainLink.loadRules()
         #expect(r.contains { $0.name == "部署：Cloudflare（wrangler）" } && !r.contains { $0.name == "firebase 部署" })
-        #expect(try String(contentsOf: f, encoding: .utf8).contains("格式 v7"))
+        #expect(try String(contentsOf: f, encoding: .utf8).contains(CaptainLink.rulesVersion))
+    }
+
+    @Test("規則檔升到 v8：本機補丁寫的 v7 檔（rm 放寬到所有 jobs/<id>/tmp、沒有部署規則）也會被換成新預設")
+    func rulesFileUpgradeFromPatchedV7() throws {
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent("gd-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: d) }
+        let f = d.appendingPathComponent("preview.tsv")
+        let loose = #"^rm\s+-rf\s+(?!\S*\.claude/jobs/[^/\s]+/tmp)\S+"#   // 示意：放寬版只放過 jobs/<id>/tmp
+        try ("# 動作預告（T1024033803 ②，格式 v7）\nrm 刪除（暫存區以外）\t擋\t" + loose + "\n").write(to: f, atomically: true, encoding: .utf8)
+        setenv("ORBIT_PREVIEW_RULES", f.path, 1); defer { unsetenv("ORBIT_PREVIEW_RULES") }
+        let other = "rm -rf /Users/k/.claude/jobs/ffff0000/tmp/y"
+        #expect(CaptainLink.match(other, rules: [CaptainLink.Rule(name: "rm 刪除（暫存區以外）", block: true, pattern: loose)]).isEmpty, "舊檔的放寬規則確實不擋")
+        let r = CaptainLink.loadRules()
+        #expect(CaptainLink.rulesVersion == "格式 v8")
+        #expect(try String(contentsOf: f, encoding: .utf8).contains("格式 v8"))
+        #expect(r.contains { $0.name.hasPrefix("部署：") }, "部署規則換進來")
+        #expect(CaptainLink.match(other, rules: r).map(\.name) == ["rm 刪除（暫存區以外）"], "別人的 job tmp 照擋")
     }
 }

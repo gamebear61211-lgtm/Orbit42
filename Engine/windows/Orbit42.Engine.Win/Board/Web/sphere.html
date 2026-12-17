@@ -51,6 +51,23 @@
     --clock-blink: #4fc36a;
     /* 量表漸層（--r0～--r3）不對調：Keng 05:20「這些把它復原上一動」⇒ 維持白→灰→黑→綠 */
   }
+  /* 12-18 使用者 玻璃模式（Orbit42 App 選單）：底色透明，透出原生視窗後面的桌布；面板半透明＋模糊球體、細亮邊 */
+  :root.glass:not([data-theme="light"]) {
+    --bg: transparent; --glow: transparent;
+    --panel: rgba(14,14,16,.48); --panel-solid: rgba(14,14,16,.64);
+    --line: rgba(255,255,255,.18);
+  }
+  :root.glass[data-theme="light"] {
+    --bg: transparent; --glow: transparent;
+    --panel: rgba(255,255,255,.50); --panel-solid: rgba(255,255,255,.68);
+  }
+  :root.glass, :root.glass body { background: transparent; }
+  :root.glass body::before { display: none; }
+  :root.glass .card, :root.glass #tip, :root.glass #tools .pill, :root.glass #satCard, :root.glass #tlCard,
+  :root.glass #satMenu, :root.glass .dropMenu, :root.glass #panelMenu {
+    -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.10), 0 8px 28px rgba(0,0,0,.28);
+  }
   /* 11-22 Keng：小視窗的寬度全部一樣（額度、外環、戰情、事件卡、衛星小卡）；自動排版會依視窗改 --cw */
   :root { --cw: 310px; }
   :root { --acc-dim: color-mix(in srgb, var(--acc) 38%, transparent); --acc-soft: color-mix(in srgb, var(--acc) 10%, transparent); }
@@ -361,6 +378,11 @@
   .trow .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .trow .nm small { color: var(--ink-dim); font-size: 11px; display: block; overflow: hidden; text-overflow: ellipsis; }
   .trow.faded .nm { opacity: .55; }      /* 完成：10 分鐘內留著、變淡 */
+  /* 12-01 使用者：ChatGPT（Codex）的對話另一區，只看不能點、不能拖 */
+  #gptRows .gh { display: flex; align-items: baseline; gap: 8px; margin: 10px 0 2px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 11px; letter-spacing: .08em; color: var(--ink); }
+  #gptRows .gh small { color: var(--ink-dim); font-size: 11px; letter-spacing: .04em; }
+  #gptRows .trow { cursor: default; row-gap: 2px; }
+  #gptRows .trow .sub.gsum { margin-top: 1px; white-space: normal; }
   /* 11-25 名卡拖動排序 */
   #cardTeam .k .mn { margin-left: auto; background: none; border: 0; color: var(--ink-faint); font: 13px/1 -apple-system, sans-serif; cursor: pointer; padding: 0 4px; }
   #cardTeam .k .mn ~ .x { margin-left: 4px; }
@@ -375,6 +397,7 @@
   #teamRows button.more:hover, #teamRows button.more:focus-visible { color: var(--ink); }
   .trow .sub { grid-column: 2 / -1; font-size: 11px; color: var(--ink-dim); letter-spacing: .04em; margin-top: -2px; }
   .trow .sub .hi { color: var(--warn); }
+  .trow .sub .kind.r { color: var(--acc); font-weight: 600; }   /* 12-01：研究類標醒目色，工作類照一般字色 */
   .trow .sub .askTag { color: var(--warn); cursor: pointer; } .trow .sub .askTag:hover { text-decoration: underline; }
   .trow .meter { grid-column: 2 / -1; margin-top: 0; }
   /* 11-23 Keng：戰情每一列一條「完成度」分段條，顏色照球體量表：白(0)→灰(40%)→黑(70%)→紅(85% 起)；
@@ -562,6 +585,7 @@
   <div class="head"><span>在線</span><b id="ns">--</b></div>
   <div class="chips" id="chips"></div>
   <div id="teamRows"></div>
+  <div id="gptRows" hidden></div>
 </div>
 
 <div class="card" id="cardSys">
@@ -626,6 +650,7 @@ import * as THREE from "three";
 const DESK = new URLSearchParams(location.search).has("desk");
 const ORBIT = new URLSearchParams(location.search).has("orbit");     // 11-23：嵌在 Orbit42 裡（SphereEmbed.swift）     // 球體桌面版（11-22，SphereMini.swift）
 if (ORBIT) document.documentElement.classList.add("orbit");      // 11-24 Orbit42 深色綠白對調（CSS :root.orbit）
+if (ORBIT && new URLSearchParams(location.search).has("glass")) document.documentElement.classList.add("glass");      // 12-18 玻璃模式（GlassMode.swift）
 const PHONE = new URLSearchParams(location.search).has("phone");      // iPhone App 裡的球體
 // 11-25 Keng「打字跟語音輸入有東西在干擾」：網頁的 focus() 會讓 WebKit 把整個視窗的鍵盤焦點從終端機搶過來，聽寫就被系統暫停。
 // Mac 的 Orbit42 裡，鍵盤焦點不在球體時，程式一律不准搶（使用者自己點球體才算）
@@ -1853,6 +1878,8 @@ function render() {
   }
   $("ns").textContent = data.sessions ?? "--";
   renderTeam();
+  window.paintPhoneChips?.();
+  renderChatGPT();
   drawLinks();
 }
 /* T1129212158 #4：開著 Antigravity／ChatGPT 衛星時，那一家的額度接在 Claude 下面。讀得到＝真的百分比；讀不到＝寫原因、不畫刻度（不放假數字） */
@@ -1874,12 +1901,14 @@ const lastSt = new Map();
    12-02 T1202180847（Keng「grok 的衛星我看得到也能打字，但戰情小視窗看不到它的名卡」）：Orbit42 自己開的衛星（sat:，ChatGPT／Antigravity／Grok）
    排在所有 Claude 組員後面，組員超過 6 個就被藏起來 ⇒ 衛星一律列出來（是你親手開著的視窗） */
 let teamAll = false;       // 展開全部
+/* 12-01 使用者「分類各終端機在處理的是我的工作還是研究」：照卡片第一行的職責分（研究＝研究；修改／維運／設計／測試／複核＝工作；秘書不標） */
+function workKind(c) { const r = String(c.name || "").split(" · ")[0].trim(); return /^研究/.test(r) ? "研究" : /^(修改|維運|設計|測試|複核)/.test(r) ? "工作" : ""; }
 function teamShown() { return (data.team || []).map((c, i) => [c, i]).filter(([c, i]) => teamAll || i < 6 || c.status === "需要你" || String(c.sessionId || "").startsWith("sat:")); }
 function teamRowsHtml() {
   const team = data.team || [], shown = teamShown();
   return shown.map(([c, i]) => {
     const wait = c.status === "卡住" && /等外部/.test(c.reason || ""), col = wait ? "var(--gray)" : ST_COL[c.status] || "var(--done)", changed = lastSt.has(c.sessionId) && lastSt.get(c.sessionId) !== c.status;
-    const sub = [wait ? "等待中" : c.status === "卡住" ? `<b>▲ 卡住</b>` : esc(c.status || ""), c.ctx != null ? `<span class="${c.ctx >= 80 ? "hi" : ""}">記憶 ${c.ctx}%</span>` : "", c.cost != null ? `<span title="今天約當 API 牌價（orbit cost 看明細）">今天 ${costText(c.cost)}</span>` : "", c.ago != null ? (c.ago < 1 ? "剛剛" : c.ago < 60 ? `${c.ago} 分鐘前` : `${Math.floor(c.ago / 60)} 小時前`) : ""].filter(Boolean).join(" · ");
+    const sub = [wait ? "等待中" : c.status === "卡住" ? `<b>▲ 卡住</b>` : esc(c.status || ""), workKind(c) ? `<span class="kind${workKind(c) === "研究" ? " r" : ""}">${workKind(c)}</span>` : "", c.where ? `<span class="where" title="這個 AI 開在哪（12-01）">${esc(c.where)}</span>` : "", c.ctx != null ? `<span class="${c.ctx >= 80 ? "hi" : ""}">記憶 ${c.ctx}%</span>` : "", c.cost != null ? `<span title="今天約當 API 牌價（orbit cost 看明細）">今天 ${costText(c.cost)}</span>` : "", c.ago != null ? (c.ago < 1 ? "剛剛" : c.ago < 60 ? `${c.ago} 分鐘前` : `${Math.floor(c.ago / 60)} 小時前`) : ""].filter(Boolean).join(" · ");
     return `<div class="row trow${c.status === "進行中" ? " live" : c.status === "卡住" ? " live wait" : ""}${c.sessionId ? " link" : ""}${changed ? " flash" : ""}${c.faded ? " faded" : ""}" data-i="${i}" data-sid="${esc(c.sessionId || "")}"${data.orderable && c.sessionId ? ` tabindex="0" role="button" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" aria-label="${esc((c.name || "") + " " + (c.doing || "") + " " + (c.status || ""))}"` : ""} title="${c.sessionId ? "點一下跳到這個 session" + (data.orderable ? "；拖動可以排順序" : "") : ""}">
       <span class="dot${c.status === "需要你" ? " pulse" : ""}" style="--c:${col}"></span>
       <span class="nm">${esc(c.name || "")}${c.doing ? `<small>${esc(c.doing)}</small>` : ""}</span><span>${c.progress != null ? c.progress + "%" : ""}</span>
@@ -1888,13 +1917,46 @@ function teamRowsHtml() {
   }).join("") + (!data.orderable ? (team.length > shown.length ? `<div class="more">還有 ${team.length - shown.length} 個 · 點衛星看</div>` : "")
     : team.length > shown.length ? `<button class="more" data-more="1">還有 ${team.length - shown.length} 個 · 展開</button>` : teamAll && team.length > 6 ? `<button class="more" data-more="0">收合</button>` : "");
 }
+/* T1130160620（11-30 手機錄影：戰情卡沒碰就自己跳）：資料每 2 秒重畫，狀態一變列的順序／高度就變，原本只還原捲動像素 ⇒ 換成別列。
+   ① 重畫前記下卡片最上面看得到的那一列（sid＋離卡頂多遠），畫完把同一列對回原位；捲在最上面就留在最上面
+   ② 手指／滑鼠碰過、滾過戰情卡 15 秒內不重排：資料照更新，列的順序先凍住；新來的接在最後 */
+const TEAM_HOLD_MS = 15000;
+let teamTouchedAt = -Infinity, teamFrozen = null;
+for (const ev of ["pointerdown", "touchstart", "wheel"]) $("cardTeam").addEventListener(ev, () => { teamTouchedAt = Date.now(); }, { passive: true });
+function holdTeamOrder(team, now = Date.now()) {
+  if (!teamFrozen || now - teamTouchedAt >= TEAM_HOLD_MS) { teamFrozen = team.map(c => c.sessionId || ""); return team; }
+  const pos = new Map(teamFrozen.filter(Boolean).map((s, k) => [s, k]));
+  const key = (c, i) => (c.sessionId && pos.has(c.sessionId) ? pos.get(c.sessionId) : 1e6 + i);
+  return team.map((c, i) => [c, key(c, i)]).sort((a, b) => a[1] - b[1]).map(([c]) => c);
+}
+// 用版面座標（offsetTop），不用 getBoundingClientRect：卡片開關有 scale 動畫，量到的會跟著縮放
+function rowTopIn(r, sc) { let y = 0; for (let e = r; e && e !== sc; e = e.offsetParent) y += e.offsetTop; return y; }
+function teamAnchor() {
+  const sc = $("cardTeam"); if (sc.scrollTop <= 0) return null;
+  for (const r of $("teamRows").querySelectorAll(".trow")) {
+    const y = rowTopIn(r, sc) - sc.scrollTop;
+    if (r.dataset.sid && y + r.offsetHeight > 1) return { sid: r.dataset.sid, off: y };
+  }
+  return null;
+}
+function restoreTeamAnchor(a) {
+  if (!a) return;
+  const sc = $("cardTeam"), r = $("teamRows").querySelector(`.trow[data-sid="${CSS.escape(a.sid)}"]`); if (!r) return;
+  const d = rowTopIn(r, sc) - sc.scrollTop - a.off;
+  if (Math.abs(d) >= 1) sc.scrollTop += d;
+}
+window.karaTeamHold = { holdTeamOrder, touch: t => { teamTouchedAt = t ?? Date.now(); }, ms: TEAM_HOLD_MS };      // 給測試用
 function renderTeam() {
   if (window.teamDrag) { for (const n of $("teamRows").querySelectorAll(".askTag")) n.remove(); return; }      // 拖動中不重畫，放開才套用
+  if (data.team) data.team = holdTeamOrder(data.team);
+  const anchor = teamAnchor();
   const keepFocus = document.activeElement?.closest?.("#teamRows .trow")?.dataset.sid;
   document.body.classList.toggle("sortable", !!data.orderable); $("teamMenuBtn").hidden = !data.orderable;
   const team = data.team || [], cnt = {};
   for (const c of team) cnt[c.status] = (cnt[c.status] || 0) + 1;
   $("chips").innerHTML = Object.keys(ST_COL).filter(k => cnt[k]).map(k => `<span><i style="--c:${ST_COL[k]}"></i>${esc(k)} ${cnt[k]}</span>`).join("");
+  { const kc = { 工作: 0, 研究: 0 }; for (const c of team) if (workKind(c)) kc[workKind(c)]++;      // 12-01：工作／研究各幾個
+    if (kc.工作 + kc.研究) $("chips").innerHTML += `<span>工作 ${kc.工作}</span><span>研究 ${kc.研究}</span>`; }
   const shown = teamShown(), rowsHtml = teamRowsHtml();
   // 11-23 Keng「語音輸入的字會重複」（錄影：在第二螢幕打第二螢幕打、打開鏡像打開鏡像、順便順便）：
   // 原本每次重畫列都把答案卡拿到 body 再放回來 ⇒ 補充框離開文件一下，macOS 聽寫／注音的暫定字被打斷、留下重複。
@@ -1912,7 +1974,27 @@ function renderTeam() {
     placeAsk(askSt);
   }
   for (const c of team) if (c.sessionId) lastSt.set(c.sessionId, c.status);
+  restoreTeamAnchor(anchor);
   if (keepFocus) $("teamRows").querySelector(`.trow[data-sid="${CSS.escape(keepFocus)}"]`)?.focus({ preventScroll: true });
+}
+/* 12-01 使用者：ChatGPT（Codex CLI）的對話另外列在 Claude 下面。只看：不算進上面的數量、沒有 data-i、點了不跳、不能拖。
+   Windows 版不送 data.chatgpt ⇒ 整區不畫 */
+const GPT_COL = { "進行中": "var(--ink)", "完成": "var(--done)", "中斷": "var(--gray)" };
+function renderChatGPT() {
+  const box = $("gptRows"); if (!box) return;
+  const list = Array.isArray(data.chatgpt) ? data.chatgpt : [], key = JSON.stringify(list);
+  if (box.dataset.k === key) return; box.dataset.k = key;
+  box.hidden = !list.length;
+  if (!list.length) { box.innerHTML = ""; return; }
+  const live = list.filter(c => c.status === "進行中").length;
+  box.innerHTML = `<div class="gh">ChatGPT<small>最近 12 小時 ${list.length} 個${live ? ` · ${live} 個進行中` : ""}</small></div>` + list.map(c => {
+    const ago = c.ago == null ? "" : c.ago < 1 ? "剛剛" : c.ago < 60 ? `${c.ago} 分鐘前` : `${Math.floor(c.ago / 60)} 小時前`;
+    const sub = [esc(c.status || ""), c.project ? esc(c.project) : "", ago].filter(Boolean).join(" · ");
+    return `<div class="row trow gpt${c.status === "進行中" ? " live" : ""}${c.status === "完成" ? " faded" : ""}" title="ChatGPT 的對話（只看，點了不會跳過去）">
+      <span class="dot" style="--c:${GPT_COL[c.status] || "var(--gray)"}"></span>
+      <span class="nm">${esc(c.title || "")}${c.doing ? `<small>交辦：${esc(c.doing)}</small>` : ""}</span><span></span>
+      <div class="sub">${sub}</div>${c.summary ? `<div class="sub gsum">最後回覆：${esc(c.summary)}</div>` : ""}</div>`;
+  }).join("");
 }
 /* v5 ② 拉線：卡片和球之間畫一條「從球邊出發、轉個角、接到卡片」的細線 */
 const projV = new THREE.Vector3();
@@ -2114,7 +2196,7 @@ function sessionPop(c) {
   return { level: c.status === "需要你" ? "warn" : c.status === "卡住" ? "bad" : "", sid: c.sessionId,
     html: `<div class="k">SESSION · ${esc(c.status || "")}</div><div class="head"><b>${esc(c.name || "")}</b><span style="font-size:12px;color:${ST_COL[c.status] || "var(--ink-dim)"}">${c.progress != null ? c.progress + "%" : ""}</span></div>
       ${c.progress != null ? `<div class="meter seg ramp" style="margin:0 0 6px"><b style="--p:${Math.max(0, Math.min(100, c.progress))}%"></b></div>` : ""}
-      ${ln("在做", c.doing)}${ln(c.status === "需要你" ? "問題" : "摘要", clip(c.status === "需要你" ? (c.ask || "") : (c.summary || ""), 90))}${ln("記憶", c.ctx != null ? c.ctx + "%" : null)}${ln("今天花費", c.cost != null ? costText(c.cost) + (c.costMin != null ? `・動了 ${c.costMin} 分` : "") + "（約當 API 牌價）" : null)}` };
+      ${ln("開在", c.where)}${ln("在做", c.doing)}${ln(c.status === "需要你" ? "問題" : "摘要", clip(c.status === "需要你" ? (c.ask || "") : (c.summary || ""), 90))}${ln("記憶", c.ctx != null ? c.ctx + "%" : null)}${ln("今天花費", c.cost != null ? costText(c.cost) + (c.costMin != null ? `・動了 ${c.costMin} 分` : "") + "（約當 API 牌價）" : null)}` };
 }
 /* 11-28 B 組⑤：今天花費（美金，約當 API 牌價） */
 function costText(x) { return x >= 10 ? "$" + Math.round(x) : "$" + x.toFixed(2); }
@@ -3547,6 +3629,7 @@ function setPanel(id, on) {
 function applyPanels() {
   for (const [id] of TOGGLES) $(id).classList.toggle("off", hidden.has(id));
   $("sysWrap").classList.toggle("off", hidden.has("cardSys"));       // 疊排時外環併在額度卡裡，也要一起關
+  window.paintPhoneChips?.();
   $("bPanels").classList.toggle("on", !ORBIT && hidden.size > 0);
   $("bPanels").textContent = ORBIT ? "⋯" : hidden.size ? `面板 ${TOGGLES.length - hidden.size}/${TOGGLES.length}` : "面板";
   $("panelMenu").innerHTML = TOGGLES.map(([id, name]) => `<label><input type="checkbox" data-p="${id}"${hidden.has(id) ? "" : " checked"}>${esc(name)}</label>`).join("")
@@ -3638,6 +3721,9 @@ if (PHONE) {
   const st = document.createElement("style");
   st.textContent = `
     html, body.phone { touch-action: none; overscroll-behavior: none; }
+    /* T1130161110：手機右下角是 App 自己畫的麥克風（58px＋右邊 18px），字幕置中會被它蓋掉（錄影：「要在 Ma…」）⇒ 字幕靠左、讓開麥克風，最多三行 */
+    body.phone #caption { width: auto; left: 16px; right: 84px; transform: none; text-align: left; }
+    body.phone #caption .text { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; }
     body.phone #gl { touch-action: none; }
     body.phone .card { touch-action: pan-y; }
     body.phone #hint, body.phone #sysWrap { display: none !important; }
@@ -3653,7 +3739,45 @@ if (PHONE) {
   document.head.appendChild(st);
   document.querySelector('meta[name="viewport"]').content = "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no";
   for (const n of ["gesturestart", "gesturechange"]) document.addEventListener(n, e => e.preventDefault(), { passive: false });
-  phonePinch(); phoneCards();
+  phonePinch(); phoneCards(); phoneChips();
+}
+/* T1201093247（12-01 使用者 選示意圖方案 A）：手機上戰情、外環兩張卡預設收起，球留中間；上方兩個小標籤
+   「戰情 N · 卡住 N」「外環 · 90%」，點一下展開、再點收起（卡片右上角 × 也一樣）；有卡住／等你回答、硬碟 ≥ 90% 時標籤亮紅點 */
+function phoneChips() {
+  const IDS = [["cardTeam", "戰情"], ["cardSys", "外環"]], K = "sphere.phoneChips.v1";
+  try {
+    if (!localStorage.getItem(K)) {          // 第一次：兩張先收起（之後照他自己開關的記住）
+      for (const [id] of IDS) hidden.add(id);
+      localStorage.setItem(HKEY, JSON.stringify([...hidden])); localStorage.setItem(K, "1"); applyPanels();
+    }
+  } catch {}
+  const st = document.createElement("style");
+  st.textContent = `
+    #pchips { position: fixed; left: 10px; right: 10px; display: flex; gap: 8px; z-index: 30; pointer-events: none; }
+    #pchips .pchip { pointer-events: auto; display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 16px; border: 1px solid var(--line);
+      background: var(--panel-solid); color: var(--ink); font: inherit; font-size: 12px; box-shadow: 0 3px 10px rgba(0,0,0,.12); }
+    #pchips .pchip.on { border-color: var(--ink-dim); }
+    #pchips .pchip i { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-faint); }
+    #pchips .pchip.hot i { background: var(--bad); box-shadow: 0 0 6px var(--bad); }`;
+  document.head.appendChild(st);
+  const bar = document.createElement("div"); bar.id = "pchips";
+  bar.innerHTML = IDS.map(([id]) => `<button class="pchip" data-p="${id}" aria-expanded="false"><i></i><span></span></button>`).join("");
+  document.body.append(bar);
+  bar.addEventListener("click", e => { const b = e.target.closest(".pchip"); if (!b) return; setPanel(b.dataset.p, hidden.has(b.dataset.p)); });
+  const place = () => { const t = $("tools"); bar.style.top = Math.round((t ? t.offsetTop + t.offsetHeight : 40) + 6) + "px"; };
+  window.paintPhoneChips = () => {
+    place();
+    const team = data.team || [], stuck = team.filter(c => c.status === "卡住" && !/等外部/.test(c.reason || "")).length, need = team.filter(c => c.status === "需要你").length;
+    const disk = Math.max(0, ...(data.disks || []).map(d => Math.round(d.used || 0)));
+    const txt = { cardTeam: `戰情 ${team.length}` + (stuck ? ` · 卡住 ${stuck}` : "") + (need ? ` · 等你 ${need}` : ""), cardSys: "外環" + ((data.disks || []).length ? ` · ${disk}%` : "") };
+    const hot = { cardTeam: stuck + need > 0, cardSys: disk >= 90 };
+    for (const b of bar.querySelectorAll(".pchip")) {
+      const id = b.dataset.p, open = !hidden.has(id);
+      b.querySelector("span").textContent = txt[id]; b.classList.toggle("hot", hot[id]); b.classList.toggle("on", open); b.setAttribute("aria-expanded", String(open));
+    }
+  };
+  addEventListener("resize", () => window.paintPhoneChips());
+  window.paintPhoneChips();
 }
 // 11-24 Keng「縮放球體變成整個螢幕縮放」：網頁不准縮放；兩指在球的畫面上捏合＝只縮放球體（記在 layout，下次打開一樣大）
 function phonePinch() {

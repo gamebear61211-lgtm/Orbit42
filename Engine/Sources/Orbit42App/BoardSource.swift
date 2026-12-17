@@ -595,8 +595,9 @@ final class BoardModel: ObservableObject {
         let min = CaptainLink.alarmMinutes(d)
         guard min > 0, now.timeIntervalSince(alarmAt) >= min * 60 else { return }
         alarmAt = now
+        CaptainInbox.expire(now: now)                                    // 12-01：超過一天沒放行的擋單先標過期，巡檢不再列
         let inbox = CaptainInbox.all()
-        let pending = inbox.filter { $0.acked == nil && now.timeIntervalSince($0.at) < 86400 && (!$0.delivered || ($0.kind == .block && $0.released == nil)) }
+        let pending = CaptainInbox.pending(now: now)
         let (full, sig) = CaptainLink.alarm(roster, pending: pending.count, now: now)
         let text: String
         if d?.object(forKey: CaptainLink.alarmQuietKey) as? Bool ?? true {
@@ -609,7 +610,7 @@ final class BoardModel: ObservableObject {
                 Log.note("ALARM quiet（\(act.reasons.isEmpty ? "沒有要處理的" : "跟上次一樣")）")
                 return
             }
-            text = CaptainLink.alarmQuietText(reasons: act.reasons, full: full)
+            text = CaptainLink.alarmQuietText(reasons: act.reasons, full: full, closed: CaptainInbox.closedBlocks(now: now))
         } else {
             text = sig == alarmSig ? CaptainLink.alarmUnchanged(crew: roster.entries.filter { !$0.captain }.count) : full
             alarmSig = sig

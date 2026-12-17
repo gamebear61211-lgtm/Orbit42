@@ -380,6 +380,19 @@ final class OrbitWindow: NSObject, NSWindowDelegate {
         askFloat?.theme = themeNow
         login.web.appearance = ap
         SecCheckWindow.shared.applyTheme(ap)      // 11-28 資安體檢小視窗跟衛星一起換深淺色
+        applyGlass()
+    }
+
+    /// 12-18 使用者 玻璃模式（GlassMode.swift）：主視窗不透明黑底 ⇒ 透明，透出桌布；加一層淡暗色（淺色主題用淡白）讓字看得清楚
+    func applyGlass() {
+        guard let window, let root = window.contentView else { return }
+        let on = GlassMode.on
+        window.isOpaque = !on
+        window.backgroundColor = on ? .clear : .windowBackgroundColor
+        root.wantsLayer = true
+        let dark = themeNow != "light"
+        root.layer?.backgroundColor = on ? NSColor(white: dark ? 0 : 1, alpha: GlassMode.dimAlpha(dark: dark)).cgColor : nil
+        window.invalidateShadow()
     }
 
     /// 進入：收起登入畫面，球體的「＋ 新衛星」只列登入過的大腦
