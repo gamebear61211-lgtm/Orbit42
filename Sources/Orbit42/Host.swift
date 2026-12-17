@@ -669,6 +669,7 @@ final class Host: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
 
     // MARK: test hooks（只作用在第一個打開的衛星視窗）
     func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
+        if GlassMode.on { Self.call(w, "window.orbitGlass", [GlassMode.jsInfo]) }      // 12-18 新開的終端機也吃到桌布配色
         if testView == nil { testView = w }
         guard testView === w else { return }
         let env = ProcessInfo.processInfo.environment

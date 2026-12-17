@@ -37,6 +37,7 @@ final class TermWindowView: NSView {
     private let bar = NSView()
     private let clip = NSView()
     private let glass = NSVisualEffectView()
+    private let glassTint = NSView()
     private let lights: [TrafficLight]
     private var zoomedFrom: NSRect?
     static let barHeight: CGFloat = 34
@@ -68,11 +69,12 @@ final class TermWindowView: NSView {
         glass.blendingMode = GlassMode.on ? .behindWindow : .withinWindow      // 12-18 玻璃模式：主視窗透明 ⇒ 直接模糊桌布
         glass.material = .popover          // 11-23：hudWindow 太霧，popover 比較透
         NotificationCenter.default.addObserver(forName: GlassMode.changed, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.glass.blendingMode = GlassMode.on ? .behindWindow : .withinWindow }
+            MainActor.assumeIsolated { self?.glass.blendingMode = GlassMode.on ? .behindWindow : .withinWindow; self?.applyColors() }
         }
         glass.state = .active
         glass.autoresizingMask = [.width, .height]
         clip.addSubview(glass)
+        glassTint.wantsLayer = true; clip.addSubview(glassTint)      // 12-18 玻璃模式：毛玻璃上疊一層桌布底色（星夜＝深海軍藍）
 
         bar.wantsLayer = true
         bar.autoresizingMask = [.width, .minYMargin]
@@ -233,10 +235,11 @@ final class TermWindowView: NSView {
     private let stroke = CAShapeLayer()
     private let badgeText = NSTextField(labelWithString: Nicknames.captainTitle)
     private func paintSecretary(_ dark: Bool) {
-        let c = Self.secretaryColor(dark)
+        let glassAcc = GlassMode.on ? GlassMode.palette.accent : nil
+        let c = glassAcc?.ns ?? Self.secretaryColor(dark)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         stroke.strokeColor = c.cgColor; badge.layer?.backgroundColor = c.cgColor
-        glow.layer?.contents = dark ? Self.glowDark : Self.glowLight
+        glow.layer?.contents = glassAcc.map { Self.glassGlow($0) } ?? (dark ? Self.glowDark : Self.glowLight)
         CATransaction.commit()
         badgeText.textColor = dark ? NSColor(white: 0.05, alpha: 1) : .white       // 綠底白字對比只有 2.2，用深字
     }
@@ -274,6 +277,12 @@ final class TermWindowView: NSView {
     }
     /// 光暈：只畫框外（不把毛玻璃內部染紅）
     private static let glowDark = glowImage(secretaryColor(true)), glowLight = glowImage(secretaryColor(false))
+    /// 12-18 玻璃模式：秘書框的光暈用桌布強調色（換桌布才重畫）
+    private static var glassGlowCache: (String, CGImage?)?
+    private static func glassGlow(_ c: GlassPalette.RGB) -> CGImage? {
+        if let g = glassGlowCache, g.0 == c.hex { return g.1 }
+        let img = glowImage(c.ns); glassGlowCache = (c.hex, img); return img
+    }
     private static func glowImage(_ color: NSColor) -> CGImage? {
         let side: CGFloat = 200, k: CGFloat = 2
         guard let c = CGContext(data: nil, width: Int(side * k), height: Int(side * k), bitsPerComponent: 8, bytesPerRow: 0,
@@ -330,7 +339,7 @@ final class TermWindowView: NSView {
     override func layout() {
         super.layout()
         let o = liftOutset, chrome = bounds.insetBy(dx: -o.width, dy: -o.height)     // 外框（選到時往外長 3%）；終端機照 bounds 擺
-        clip.frame = chrome; glass.frame = clip.bounds
+        clip.frame = chrome; glass.frame = clip.bounds; glassTint.frame = clip.bounds
         bar.frame = NSRect(x: 0, y: chrome.height - Self.barHeight, width: chrome.width, height: Self.barHeight)
         let side: CGFloat = secretary ? 128 : 80
         badge.frame = NSRect(x: 80, y: 8, width: 38, height: 18)
@@ -369,6 +378,14 @@ final class TermWindowView: NSView {
         bar.layer?.backgroundColor = (dark ? NSColor(white: 0.09, alpha: 0.12) : NSColor(white: 0.97, alpha: 0.12)).cgColor   // 11-23 Keng：再透一點
         clip.layer?.borderColor = (dark ? NSColor(white: 1, alpha: 0.10) : NSColor(white: 0, alpha: 0.12)).cgColor
         titleLabel.textColor = dark ? Palette.green : NSColor(white: 0.08, alpha: 1)      // 11-24 深色綠白對調：標題字原本白 ⇒ 綠
+        glassTint.layer?.backgroundColor = nil
+        if GlassMode.on {      // 12-18 玻璃模式：底色、邊框、標題字、秘書框都用桌布配色（不再紅／綠）
+            let pal = GlassMode.palette
+            glassTint.layer?.backgroundColor = pal.tint.ns(0.38).cgColor
+            bar.layer?.backgroundColor = pal.tint.ns(0.22).cgColor
+            clip.layer?.borderColor = pal.accent.ns(0.28).cgColor
+            titleLabel.textColor = pal.accent.ns
+        }
         lights.forEach { $0.needsDisplay = true }
         paintSecretary(dark)
     }
@@ -471,7 +488,7 @@ final class TrafficLight: NSButton {
         switch kind {
         case .close: fill = dark ? NSColor(srgbRed: 0.929, green: 0.929, blue: 0.929, alpha: 1)      /* 11-24 綠白對調：關閉燈綠 ⇒ 白、放大燈白 ⇒ 綠 */ : Palette.red
         case .minimize: fill = dark ? NSColor(srgbRed: 0.541, green: 0.541, blue: 0.561, alpha: 1) : NSColor(white: 0.55, alpha: 1)
-        case .zoom: fill = dark ? Palette.green : .white
+        case .zoom: fill = dark ? (GlassMode.on ? GlassMode.palette.accent.ns : Palette.green) : .white      // 12-18 玻璃模式：綠燈改桌布強調色
         }
         ring = kind == .zoom && !dark ? NSColor(white: 0, alpha: 0.35) : NSColor(white: 0, alpha: dark ? 0.45 : 0.18)
         let c = NSBezierPath(ovalIn: bounds.insetBy(dx: 0.5, dy: 0.5))

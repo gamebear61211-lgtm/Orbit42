@@ -65,7 +65,7 @@ final class SphereWebHost: NSObject, WKNavigationDelegate, WKScriptMessageHandle
         let q = [desk ? "desk=1" : nil, orbit ? "orbit=1" : nil, orbit && GlassMode.on ? "glass=1" : nil].compactMap { $0 }.joined(separator: "&")
         if orbit {      // 12-18 玻璃模式：App 選單切換時免重載，直接換 html.glass
             NotificationCenter.default.addObserver(forName: GlassMode.changed, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { _ = self?.web.evaluateJavaScript("document.documentElement.classList.toggle('glass', \(GlassMode.on))") }
+                MainActor.assumeIsolated { self?.pushGlass() }
             }
         }
         web.load(URLRequest(url: URL(string: "\(WebSchemeHandler.scheme)://web/sphere.html\(q.isEmpty ? "" : "?" + q)")!))
@@ -399,8 +399,15 @@ final class SphereWebHost: NSObject, WKNavigationDelegate, WKScriptMessageHandle
         web.evaluateJavaScript("window.karaLevels && window.karaLevels({b:[\(b)],r:\(String(format: "%.3f", rms)),p:\(String(format: "%.2f", pos)),d:\(d),mic:\(mic)})")
     }
 
+    /// 12-18 玻璃模式＋桌布配色（GlassMode.jsInfo）交給球體網頁：開關、深淺、底色、強調色
+    func pushGlass() {
+        guard let d = try? JSONSerialization.data(withJSONObject: GlassMode.jsInfo) else { return }
+        web.evaluateJavaScript("window.karaGlass && window.karaGlass(\(String(decoding: d, as: UTF8.self)))")
+    }
+
     func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
         loaded = true; sent = nil; push(); pushPrefs(); pushAskFloat()
+        if orbit { pushGlass() }
         // 測試：ORBIT_TEST_SPHERE_SHOT=<png> 12 秒後（等卡片讀完）用 WebKit 自己截（cacheDisplay 拍不到 WebGL 的顏色）
         let env = ProcessInfo.processInfo.environment
         if AppTest.mode, let out = env[desk ? "ORBIT_TEST_SPHERE_MINI_SHOT" : "ORBIT_TEST_SPHERE_SHOT"] {

@@ -651,6 +651,7 @@ const DESK = new URLSearchParams(location.search).has("desk");
 const ORBIT = new URLSearchParams(location.search).has("orbit");     // 11-23：嵌在 Orbit42 裡（SphereEmbed.swift）     // 球體桌面版（11-22，SphereMini.swift）
 if (ORBIT) document.documentElement.classList.add("orbit");      // 11-24 Orbit42 深色綠白對調（CSS :root.orbit）
 if (ORBIT && new URLSearchParams(location.search).has("glass")) document.documentElement.classList.add("glass");      // 12-18 玻璃模式（GlassMode.swift）
+let GLASS = null;      // 12-18 玻璃模式的桌布配色 {on, dark, tint, accent}（Orbit42 送 window.karaGlass）；開著時配色跟桌布走，不看配色鈕
 const PHONE = new URLSearchParams(location.search).has("phone");      // iPhone App 裡的球體
 // 11-25 Keng「打字跟語音輸入有東西在干擾」：網頁的 focus() 會讓 WebKit 把整個視窗的鍵盤焦點從終端機搶過來，聽寫就被系統暫停。
 // Mac 的 Orbit42 裡，鍵盤焦點不在球體時，程式一律不准搶（使用者自己點球體才算）
@@ -702,7 +703,7 @@ function sunTimes(day = new Date(), { lat, lon } = SUN_AT) {
   return { rise, set };
 }
 const sunIsUp = (now = new Date()) => { const { rise, set } = sunTimes(now); return now >= rise && now < set; };
-const themeName = () => themeMode === "auto" ? (sysDark.matches ? "dark" : "light") : themeMode === "sun" ? (sunIsUp() ? "light" : "dark") : themeMode;
+const themeName = () => GLASS ? (GLASS.dark ? "dark" : "light") : themeMode === "auto" ? (sysDark.matches ? "dark" : "light") : themeMode === "sun" ? (sunIsUp() ? "light" : "dark") : themeMode;
 document.documentElement.dataset.theme = themeName();
 const T0 = THEME3[themeName()];
 const BALL = new THREE.Color(T0.ball), GRAY = new THREE.Color(T0.gray), ALERT = new THREE.Color(T0.alert), BAD = new THREE.Color(T0.bad), DONE = new THREE.Color(T0.done);
@@ -3682,6 +3683,23 @@ function applyTheme() {
   $("bTheme").textContent = themeMode === "auto" ? "◐" : themeMode === "dark" ? "●" : themeMode === "sun" ? "☀" : "○";
   if (themeMode === "sun") { const { rise, set } = sunTimes(); $("bTheme").title = `配色：日出日落（今天 ${hhmm(rise)} 變淺、${hhmm(set)} 變深；點一下選）`; }
 }
+/* 12-18 玻璃模式配色跟著桌布走（GlassPalette.swift 算的）：深色桌布＝深色玻璃（帶桌布底色）＋暖白字＋桌布挑出來的強調色（取代紅／綠） */
+window.karaGlass = g => {
+  GLASS = g && g.on ? g : null;
+  const r = document.documentElement, P = ["--acc", "--warn", "--bad", "--ink", "--ink-dim", "--ink-faint", "--clock-ink", "--clock-blink", "--panel", "--panel-solid", "--line"];
+  r.classList.toggle("glass", !!GLASS);
+  for (const k of P) r.style.removeProperty(k);
+  if (GLASS) {
+    const h = GLASS.tint.replace("#", ""), rgb = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)).join(","), a = GLASS.accent;
+    const ink = GLASS.dark ? "243,236,222" : "20,20,24";
+    const set = { "--acc": a, "--warn": a, "--bad": a, "--clock-blink": a, "--ink": `rgb(${ink})`, "--clock-ink": `rgb(${ink})`,
+      "--ink-dim": `rgba(${ink},.66)`, "--ink-faint": `rgba(${ink},.52)`,
+      "--panel": `rgba(${rgb},${GLASS.dark ? .55 : .55})`, "--panel-solid": `rgba(${rgb},${GLASS.dark ? .72 : .72})`,
+      "--line": `color-mix(in srgb, ${a} 30%, transparent)` };
+    for (const [k, v] of Object.entries(set)) r.style.setProperty(k, v);
+  }
+  applyTheme();
+};
 /* 11-23 Keng：配色鈕點了叫出下拉選單，直接選要哪一種（不再點一下輪一次） */
 function renderThemeMenu() {
   const { rise, set } = sunTimes();

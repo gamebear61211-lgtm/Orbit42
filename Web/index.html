@@ -230,12 +230,16 @@ let themeName = new URLSearchParams(location.search).get("theme") || (sysDark.ma
 const LOWDPI = (window.devicePixelRatio || 1) < 1.5;
 if (LOWDPI) document.body.classList.add("lowdpi");
 const solid = t => LOWDPI ? { ...t, background: t.background.slice(0, 7) } : t;
-let THEME = solid(THEMES[themeName]);
+// 12-18 玻璃模式桌布配色（Orbit42 送 window.orbitGlass {on, dark, tint, accent}）：深色時一般字改暖白、強調槽（紅＝游標、選取、重點）改桌布強調色、底色帶桌布色調
+let GLASSP = null;
+const glassify = t => !GLASSP || themeName !== "dark" ? t : { ...t, background: GLASSP.tint + "33", foreground: "#f3ecde", brightWhite: "#f3ecde",
+  red: GLASSP.accent, brightRed: GLASSP.accent, cursor: GLASSP.accent, selectionBackground: GLASSP.accent + "55" };
+let THEME = solid(glassify(THEMES[themeName]));
 // 深淺切換：系統外觀變了、或宿主（Orbit42 跟球體同步）指定
 const t2031 = new Set();
 window.orbitTheme = name => {
   const was = themeName;
-  themeName = THEMES[name] ? name : (sysDark.matches ? "dark" : "light"); THEME = solid(THEMES[themeName]);
+  themeName = THEMES[name] ? name : (sysDark.matches ? "dark" : "light"); THEME = solid(glassify(THEMES[themeName]));
   document.documentElement.dataset.theme = themeName;
   for (const t of terms.values()) t.doll?.setColor(dollColor());
   for (const t of terms.values()) { t.term.options.theme = THEME; t.term.options.minimumContrastRatio = themeName === "dark" ? (LOWDPI ? 3 : 1) : 4.5; }
@@ -244,6 +248,7 @@ window.orbitTheme = name => {
   if (was !== themeName) for (const id of t2031) post({ action: "input", id, data: `\x1b[?997;${themeName === "dark" ? 1 : 2}n` });
 };
 sysDark.addEventListener("change", () => { if (!new URLSearchParams(location.search).get("theme")) window.orbitTheme(); });
+window.orbitGlass = g => { GLASSP = g && g.on ? g : null; window.orbitTheme(themeName); };
 function makeTerm(id) {
   const el = document.createElement("div"); el.className = "term"; $("terms").appendChild(el);
   // 11-23 Keng（Xena3 轉達）「1080p 螢幕字有點糊」：1x 非 Retina 螢幕沒有次像素反鋸齒 ⇒ 字放大到 14、一般字用 500 粗細、

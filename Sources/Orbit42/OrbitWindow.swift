@@ -390,9 +390,11 @@ final class OrbitWindow: NSObject, NSWindowDelegate {
         window.isOpaque = !on
         window.backgroundColor = on ? .clear : .windowBackgroundColor
         root.wantsLayer = true
-        let dark = themeNow != "light"
-        root.layer?.backgroundColor = on ? NSColor(white: dark ? 0 : 1, alpha: GlassMode.dimAlpha(dark: dark)).cgColor : nil
+        // 12-18 暗色層用桌布算出來的底色（星夜＝深海軍藍），不再是純黑／純白
+        let pal = GlassMode.palette
+        root.layer?.backgroundColor = on ? pal.tint.ns(GlassMode.dimAlpha(dark: pal.dark)).cgColor : nil
         window.invalidateShadow()
+        host.js("window.orbitGlass", GlassMode.jsInfo)       // 終端機字色／強調色跟著桌布
     }
 
     /// 進入：收起登入畫面，球體的「＋ 新衛星」只列登入過的大腦

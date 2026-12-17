@@ -214,7 +214,9 @@ extension OrbitWindow {
         AXMenu.shared.installMenu()                   // 12-06 ③：輔助使用權限只自動問一次，之後從這裡開
         GlassMenu.shared.installMenu()                // 12-18 使用者：玻璃模式（透出桌布、面板毛玻璃）
         NotificationCenter.default.addObserver(forName: GlassMode.changed, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.applyGlass() } }
-        applyGlass()
+        GlassMode.refreshPalette(force: true); applyGlass()
+        // 12-18 換桌布時配色跟著變：沒有現成的通知，每 15 秒看一下主螢幕桌布檔有沒有換（只在玻璃模式開著時；沒換不重算）
+        Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in MainActor.assumeIsolated { if GlassMode.on { GlassMode.refreshPalette() } } }
         HookMenu.shared.installMenu()                 // 12-06 T1206221617：移除 Orbit42 的 Claude hook（先確認、先備份、不再自動加回）
         SecCheckWindow.shared.installMenu()         // 11-28：本機資安體檢小視窗（App 選單／orbit seccheck --open）
         if !test { SecSchedule.shared.start() }     // 11-28：每週＋換 Wi-Fi 自動體檢，有變化才通知
