@@ -37,6 +37,14 @@ public enum GlassMode {
         NotificationCenter.default.post(name: changed, object: nil)
         return true
     }
+    /// 主螢幕桌布檔（refreshPalette 記下來的）
+    @MainActor public static var wallpaperURL: URL? { lastURL }
+    /// 12-18 全螢幕：macOS 全螢幕空間後面沒有桌布（透明＝黑），改由 Orbit42 自己在視窗最底層畫桌布 ⇒ 毛玻璃改模糊視窗裡的這張（withinWindow）
+    @MainActor public static var inWindowBackdrop = false {
+        didSet { if inWindowBackdrop != oldValue { NotificationCenter.default.post(name: changed, object: nil) } }
+    }
+    /// 衛星毛玻璃該模糊誰：視窗後面的桌面（一般視窗）或視窗裡自己畫的桌布（全螢幕）
+    @MainActor public static var blurBehindWindow: Bool { on && !inWindowBackdrop }
     /// 給網頁（球體、終端機）的配色：{on, dark, tint, accent}
     @MainActor public static var jsInfo: [String: Any] {
         ["on": on, "dark": palette.dark, "tint": palette.tint.hex, "accent": palette.accent.hex]

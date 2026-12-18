@@ -178,10 +178,10 @@ final class OrbitWindow: NSObject, NSWindowDelegate {
     func window(_ w: NSWindow, willUseFullScreenPresentationOptions o: NSApplication.PresentationOptions) -> NSApplication.PresentationOptions {
         [.fullScreen, .autoHideDock, .autoHideMenuBar, .autoHideToolbar]
     }
-    func windowWillEnterFullScreen(_ n: Notification) { placeReady = false; placeSave?.cancel() }
-    func windowDidFailToEnterFullScreen(_ w: NSWindow) { placeReady = true }
-    func windowDidEnterFullScreen(_ n: Notification) { UserDefaults.standard.set(true, forKey: "orbit.desktop"); layoutTerm() }
-    func windowDidExitFullScreen(_ n: Notification) { UserDefaults.standard.set(false, forKey: "orbit.desktop"); layoutTerm(); placeReady = true }
+    func windowWillEnterFullScreen(_ n: Notification) { placeReady = false; placeSave?.cancel(); applyGlass(fullScreen: true) }
+    func windowDidFailToEnterFullScreen(_ w: NSWindow) { placeReady = true; applyGlass() }
+    func windowDidEnterFullScreen(_ n: Notification) { UserDefaults.standard.set(true, forKey: "orbit.desktop"); layoutTerm(); applyGlass() }
+    func windowDidExitFullScreen(_ n: Notification) { UserDefaults.standard.set(false, forKey: "orbit.desktop"); layoutTerm(); placeReady = true; applyGlass() }
 
     /// 視窗位置（WindowPlace）：停下來 1 秒才記；全螢幕（含轉場）不記；這 1 秒內螢幕組合變了＝系統搬的，不記。測試視窗永遠不記
     private var placeReady = false
@@ -202,6 +202,10 @@ final class OrbitWindow: NSObject, NSWindowDelegate {
     func windowDidMove(_ n: Notification) { placeChanged() }
 
     /// 11-23 Keng：球體切深淺（◐）時，衛星終端機（xterm 色票＋裡面的 Claude Code）和小視窗標題列一起換
+    /// 12-18 玻璃模式全螢幕時自己畫的桌布（applyGlass）
+    let glassBackdrop = NSView()
+    var glassBackdropURL: URL?
+    let glassDim = CALayer()
     var themeNow = "dark"
 
     // MARK: 3D 檔案小視窗（11-24 Keng：像終端機視窗，看各種 3D 檔）。跟衛星放同一本冊子：疊放、自動排版、點空白全收都一起
@@ -384,9 +388,26 @@ final class OrbitWindow: NSObject, NSWindowDelegate {
     }
 
     /// 12-18 使用者 玻璃模式（GlassMode.swift）：主視窗不透明黑底 ⇒ 透明，透出桌布；加一層淡暗色（淺色主題用淡白）讓字看得清楚
-    func applyGlass() {
+    func applyGlass(fullScreen: Bool? = nil) {
         guard let window, let root = window.contentView else { return }
         let on = GlassMode.on
+        // 12-18 全螢幕時後面沒有桌布（只有黑）⇒ 自己在最底層畫桌布（填滿、等比裁切）
+        let full = fullScreen ?? window.styleMask.contains(.fullScreen)
+        let draw = on && full
+        if draw, glassBackdrop.superview !== root {
+            glassBackdrop.wantsLayer = true; glassBackdrop.layer?.contentsGravity = .resizeAspectFill; glassBackdrop.layer?.masksToBounds = true
+            glassBackdrop.frame = root.bounds; glassBackdrop.autoresizingMask = [.width, .height]
+            root.addSubview(glassBackdrop, positioned: .below, relativeTo: root.subviews.first)
+        }
+        if draw, let u = GlassMode.wallpaperURL, u != glassBackdropURL {
+            glassBackdropURL = u; glassBackdrop.layer?.contents = NSImage(contentsOf: u)
+        }
+        glassBackdrop.isHidden = !draw
+        if draw, let l = glassBackdrop.layer {      // 桌布圖蓋住了 root 的暗色層 ⇒ 在圖上面再疊一層桌布底色，字才看得清楚
+            if glassDim.superlayer !== l { glassDim.frame = l.bounds; glassDim.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]; l.addSublayer(glassDim) }
+            glassDim.backgroundColor = GlassMode.palette.tint.ns(GlassMode.dimAlpha(dark: GlassMode.palette.dark)).cgColor
+        }
+        GlassMode.inWindowBackdrop = draw
         window.isOpaque = !on
         window.backgroundColor = on ? .clear : .windowBackgroundColor
         root.wantsLayer = true
