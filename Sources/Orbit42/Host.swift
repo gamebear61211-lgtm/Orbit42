@@ -54,6 +54,13 @@ final class Host: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         if held[id] != nil { held[id]!.append(d) } else { p.write(d) }
         return true
     }
+    /// 12-18 並排版面底部輸入框：把一行字打進這顆衛星再按 Enter（分兩次送，Claude Code 才不會把 Enter 當成貼上的一部分）
+    @discardableResult
+    func sendLine(_ id: String, _ text: String) -> Bool {
+        guard input(id, Data(text.utf8)) else { return false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in MainActor.assumeIsolated { _ = self?.input(id, Data("\r".utf8)) } }
+        return true
+    }
     /// 答案卡打進終端機（TermAnswer）。剛好一顆衛星現在就是這個 session 才做
     func typeAnswer(_ sid: String, _ text: String, command: Bool = false, still: @escaping @MainActor () -> Bool, done: @escaping @MainActor (TermAnswer.Outcome) -> Void) -> Bool {
         let hits = sats.values.filter { $0.exited == nil && $0.pty != nil && $0.brain == .claude && views[$0.id] != nil && sessionRecord($0)?.sessionId == sid }

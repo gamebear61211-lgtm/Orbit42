@@ -68,6 +68,8 @@
     -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4);
     box-shadow: inset 0 1px 0 rgba(255,255,255,.10), 0 8px 28px rgba(0,0,0,.28);
   }
+  /* 12-18 並排版面（Orbit42 App 選單，SplitLayout.swift）：球、連線、卡片、字幕收起，只留右上工具列；左側欄和底部輸入框由 App 畫 */
+  body.split canvas#gl, body.split svg#links, body.split .card, body.split #caption, body.split::before { display: none !important; }
   /* 11-22 Keng：小視窗的寬度全部一樣（額度、外環、戰情、事件卡、衛星小卡）；自動排版會依視窗改 --cw */
   :root { --cw: 310px; }
   :root { --acc-dim: color-mix(in srgb, var(--acc) 38%, transparent); --acc-soft: color-mix(in srgb, var(--acc) 10%, transparent); }

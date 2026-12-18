@@ -215,6 +215,9 @@ extension OrbitWindow {
         GlassMenu.shared.installMenu()                // 12-18 使用者：玻璃模式（透出桌布、面板毛玻璃）
         NotificationCenter.default.addObserver(forName: GlassMode.changed, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.applyGlass() } }
         GlassMode.refreshPalette(force: true); applyGlass()
+        SplitMenu.shared.installMenu()                // 12-18：影片式並排版面（左側欄＋終端機並排＋底部輸入框）
+        NotificationCenter.default.addObserver(forName: SplitLayout.changed, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.applySplit() } }
+        if SplitLayout.on { DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in MainActor.assumeIsolated { self?.applySplit() } } }      // 等球體載好再收卡片
         // 12-18 換桌布時配色跟著變：沒有現成的通知，每 15 秒看一下主螢幕桌布檔有沒有換（只在玻璃模式開著時；沒換不重算）
         Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in MainActor.assumeIsolated { if GlassMode.on { GlassMode.refreshPalette() } } }
         HookMenu.shared.installMenu()                 // 12-06 T1206221617：移除 Orbit42 的 Claude hook（先確認、先備份、不再自動加回）

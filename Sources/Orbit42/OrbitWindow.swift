@@ -206,6 +206,8 @@ final class OrbitWindow: NSObject, NSWindowDelegate {
     let glassBackdrop = NSView()
     var glassBackdropURL: URL?
     let glassDim = CALayer()
+    /// 12-18 並排版面的側欄＋輸入框（SplitLayout.swift）
+    var splitChrome: SplitChrome?
     var themeNow = "dark"
 
     // MARK: 3D 檔案小視窗（11-24 Keng：像終端機視窗，看各種 3D 檔）。跟衛星放同一本冊子：疊放、自動排版、點空白全收都一起
@@ -459,6 +461,7 @@ final class OrbitWindow: NSObject, NSWindowDelegate {
     /// 照疊放順序沿斜對角均勻排開（最底下的在左上、最上面的在右下），每個標題列都看得到
     /// 11-23 Keng「我要限定範圍」：只在左欄卡片右緣＋小縫 ～ 右欄戰情卡左緣－小縫、「思考中」狀態字上面這塊排（web＝球體量好的空位）
     func arrangeSats(in web: CGRect? = nil) {
+        if SplitLayout.on { return tileSplit() }      // 12-18 並排版面：照格子排
         guard let root = window.contentView else { return }
         let wins = root.subviews.compactMap { $0 as? TermWindowView }.filter { !$0.isHidden && $0.wantShown && !$0.userMoved && !$0.zoomed }      // 自己拖過／放大的不動
             .sorted { ($0.secretary ? 1 : 0, $0.seq) < ($1.secretary ? 1 : 0, $1.seq) }   // 照打開先後，秘書最後（右下最上層）：跟疊放順序同一套（SatStack）
@@ -687,7 +690,7 @@ final class OrbitWindow: NSObject, NSWindowDelegate {
         if let a = askFloat?.view, v.isDescendant(of: a) { return .ask }
         return .elsewhere
     }
-    private func raise(_ w: NSView) {
+    func raise(_ w: NSView) {
         pinned = id(of: w); lift.settle(pinned, hover: hoverSat()); restack()
     }
     private var stackOrder: [String] { SatStack.order(stackWins, pinned: pinned, lifted: nil) }
@@ -804,6 +807,7 @@ final class OrbitWindow: NSObject, NSWindowDelegate {
         guard let root = window.contentView else { return }
         // Orbit42 視窗變小：開著的小視窗縮進來、留在視窗裡
         for w in satWins.values where !w.isHidden { w.frame = TermWindowView.fit(w.frame, in: root.bounds) }
+        if SplitLayout.on { tileSplit() }      // 12-18 並排版面：視窗大小變了重新排格子
         askFloat?.layout()
     }
     /// 小視窗打開時從下方放大淡入（像 macOS 開視窗），收起時縮小淡出
