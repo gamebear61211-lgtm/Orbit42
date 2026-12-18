@@ -1,6 +1,11 @@
+#if canImport(AppKit)
 import AppKit
+#endif
+import Foundation
+import CoreGraphics
+import ImageIO
 
-/// 12-18 玻璃模式配色跟著桌布走：讀桌布縮成小圖，算出
+/// 12-18 玻璃模式配色跟著桌布走（Mac 和 iPhone App 共用這一份，iPhone 由 ios/project.yml 直接編進去）：讀桌布縮成小圖，算出
 /// - dark：桌布整體偏暗 ⇒ 深色玻璃＋淺色字；偏亮才用淺色玻璃
 /// - tint：玻璃底色（桌布暗部的平均色，壓到很暗／很亮，保留色相 ⇒ 星夜就是深藍）
 /// - accent：強調色（桌布裡又亮又飽和、跟底色色相差最多的那一群 ⇒ 星夜就是金黃），取代原本的紅／綠
@@ -12,8 +17,10 @@ public struct GlassPalette: Equatable, Sendable {
         public var r: Double, g: Double, b: Double
         public init(_ r: Double, _ g: Double, _ b: Double) { self.r = r; self.g = g; self.b = b }
         public var hex: String { String(format: "#%02x%02x%02x", Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded())) }
+        #if canImport(AppKit)
         public var ns: NSColor { NSColor(srgbRed: r, green: g, blue: b, alpha: 1) }
         public func ns(_ a: Double) -> NSColor { NSColor(srgbRed: r, green: g, blue: b, alpha: a) }
+        #endif
         var lum: Double { 0.2126 * r + 0.7152 * g + 0.0722 * b }
         /// 色相（0–1）、飽和度、亮度（HSV）
         var hsv: (h: Double, s: Double, v: Double) {

@@ -11,6 +11,7 @@ targets:
     sources:
       - Orbit42Phone
       - Shared
+      - path: ../Engine/Sources/Orbit42App/GlassPalette.swift      # 12-18 玻璃配色跟 Mac 共用同一份
     # App 內建 Tailscale（TailscaleKit；不放進 git，做法見 ios/README.md）
     dependencies:
       - target: Orbit42Controls          # 11-24 控制中心按鈕

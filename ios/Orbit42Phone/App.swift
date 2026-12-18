@@ -130,6 +130,7 @@ struct MainView: View {
     @State private var satError: String?
     @State private var moved = Date.distantPast
     @State private var wantTab: String?
+    @ObservedObject private var glass = PhoneGlass.shared      // 12-18 玻璃模式
 
     init(link: MacLink, onForget: @escaping () -> Void) {
         self.link = link; self.onForget = onForget
@@ -139,7 +140,7 @@ struct MainView: View {
     var body: some View {
         TabView(selection: $tab) {
             ZStack(alignment: .bottom) {
-                Color.okPaper.ignoresSafeArea()
+                if glass.on { GlassBackdrop() } else { Color.okPaper.ignoresSafeArea() }
                 WebBox(web: sphere.web)          // 避開瀏海／動態島和分頁列（球體的工具列、狀態字才不會被蓋到）
                 if !link.isDemo, !tailnet.isRunning { TailnetBox().padding() }      // 內建 Tailscale 還沒上線（例如要重新登入）：主畫面也給登入按鈕
                 else if let e = sphere.error { Banner(text: e) }
@@ -165,6 +166,7 @@ struct MainView: View {
                         }
                     }
                     .onMove { from, to in move(from, to) }      // 長按拖動；跟球體的戰情清單同一份順序
+                    .glassRow(glass.on)
                     // T1130161110：Mac 終端機（Ghostty）裡開的組員不是衛星，手機照樣列出來；點進去看它在 Mac 上的視窗
                     let onMac = sats.filter(\.onMac)
                     if !onMac.isEmpty {
@@ -182,8 +184,10 @@ struct MainView: View {
                                     }
                                 }
                             }
+                            .glassRow(glass.on)
                         } header: { Text("Mac 終端機裡的（不是衛星，看得到 Mac 視窗）") }
                     }
+                    Section { GlassSettings().glassRow(glass.on) } header: { Text("外觀") }      // 12-18 玻璃模式＋相簿選桌布
                     Section {
                         Text(link.isDemo ? "示範模式" : "已連到 \(link.host):\(link.port)").font(.footnote).foregroundStyle(.secondary)
                         if !link.isDemo {
@@ -194,6 +198,8 @@ struct MainView: View {
                         Button(link.isDemo ? "連到我的 Mac" : "中斷並忘記這台 Mac", role: .destructive, action: onForget)
                     }
                 }
+                .scrollContentBackground(glass.on ? .hidden : .automatic)
+                .background { if glass.on { GlassBackdrop() } }
                 .navigationTitle("衛星")
                 .navigationDestination(for: Sat.self) { s in
                     if s.onMac { MacSessionScreen(link: link, sat: s).id(s.id) } else { TermScreen(link: link, sat: s, want: $wantTab).id(s.id) }
@@ -208,7 +214,9 @@ struct MainView: View {
             if ProcessInfo.processInfo.environment["ORBIT_PHONE_TAB"] == "sat" { await loadSats(); tab = 1; wantTab = ProcessInfo.processInfo.environment["ORBIT_PHONE_PANE"]; if let s = sats.first(where: { !$0.moons.isEmpty }) ?? sats.first { path = [s] } }
             await satLoop()
         }
-        .onReceive(VoiceInput.shared.$listening) { if $0 { tab = 0 } }      // 11-24 動作按鈕／控制中心開始聽 ⇒ 回球體分頁（字幕在那）
+        .onReceive(VoiceInput.shared.$listening) { if $0 { tab = 0 } }
+        .onChange(of: glass.on) { _, _ in glass.push(sphere.web, sphere: true) }          // 12-18 開關玻璃／換桌布 ⇒ 球體跟著換
+        .onChange(of: glass.palette) { _, _ in glass.push(sphere.web, sphere: true) }      // 11-24 動作按鈕／控制中心開始聽 ⇒ 回球體分頁（字幕在那）
         .onAppear {
             sphere.onMoon = { sid, kind in
                 Task {
@@ -263,6 +271,7 @@ struct TermScreen: View {
     @State private var composing = false
     @Binding var want: String?
     @ObservedObject private var look = Look.shared
+    @ObservedObject private var glass = PhoneGlass.shared
     init(link: MacLink, sat: Sat, want: Binding<String?>) {
         _model = StateObject(wrappedValue: TermModel(link: link, sat: sat))
         _panes = StateObject(wrappedValue: PaneModel(link: link, sat: sat))
@@ -284,11 +293,12 @@ struct TermScreen: View {
                     WebBox(web: model.web)
                     if let e = model.error { Banner(text: e) }
                 }
-                if composing { Composer(light: model.light) { t, enter in model.sendText(t, enter: enter) } close: { composing = false } }
-                KeyBar(light: model.light, send: { model.send(Data($0.utf8)) })
+                // 12-18 玻璃模式：輸入框一直在（像影片底下的「Talk to Claude」）；按鍵盤鈕才叫出鍵盤
+                if composing || glass.on { Composer(light: model.light, glass: glass.on, autofocus: composing) { t, enter in model.sendText(t, enter: enter) } close: { composing = false } }
+                KeyBar(light: model.light, glass: glass.on, send: { model.send(Data($0.utf8)) })
             }
         }
-        .background(model.light ? Color(uiColor: TermModel.lightBG) : Color.black)
+        .background { if glass.on { GlassBackdrop() } else { model.light ? Color(uiColor: TermModel.lightBG) : Color.black } }
         .overlay { if model.sat.captain {       // 跟 Mac 同款：秘書的衛星外框＋光暈
             RoundedRectangle(cornerRadius: 12).strokeBorder(secretaryColor, lineWidth: 3).shadow(color: secretaryColor.opacity(0.75), radius: 8).allowsHitTesting(false)
         } }
@@ -301,6 +311,8 @@ struct TermScreen: View {
         .onChange(of: want) { _, _ in take() }
         .onChange(of: tab) { _, _ in sync() }
         .onChange(of: look.light) { _, l in model.setLight(l) }      // 11-24 智能體換配色 ⇒ 終端機跟著換
+        .onChange(of: glass.on) { _, _ in model.applyGlass() }      // 12-18 玻璃模式
+        .onChange(of: glass.palette) { _, _ in model.applyGlass() }
         .onDisappear { model.stop(); panes.stop(); chrome.stop(); windows.stop() }
     }
     /// 看 3D／網頁時終端機先停（Mac 那邊 5 秒後恢復自己的大小），回來再接上
@@ -314,6 +326,7 @@ struct TermScreen: View {
 /// ⇒ 改用原生輸入框，字改好才整段送進終端機。「送出」＝打進去＋Enter；「只貼上」不按 Enter（選單、補字用）
 struct Composer: View {
     var light = false
+    var glass = false, autofocus = true      // 12-18 玻璃模式：一直顯示，按鍵盤鈕（autofocus）才叫出鍵盤
     var enterTitle = "送出", pasteTitle = "只貼上"
     let send: (String, Bool) -> Void
     let close: () -> Void
@@ -331,8 +344,9 @@ struct Composer: View {
             }.disabled(text.isEmpty)
         }
         .padding(.horizontal, 8).padding(.top, 6)
-        .background(light ? Color(uiColor: TermModel.lightBG) : Color.black)
-        .onAppear { focus = true }
+        .background { if glass { Rectangle().fill(.ultraThinMaterial) } else { light ? Color(uiColor: TermModel.lightBG) : Color.black } }
+        .onAppear { if autofocus { focus = true } }
+        .onChange(of: autofocus) { _, a in if a { focus = true } }
     }
     private func go(_ enter: Bool) {
         focus = false                              // 先收鍵盤：聽寫／注音沒確定的字才會寫回來
@@ -347,7 +361,7 @@ struct Composer: View {
 
 /// 11-24 手機鍵盤沒有的鍵（Claude Code 常用：Esc 中斷、方向鍵選選項、Tab、Ctrl+C）
 struct KeyBar: View {
-    var light = false
+    var light = false, glass = false
     let send: (String) -> Void
     private let keys: [(String, String)] = [("Esc", "\u{1b}"), ("Tab", "\t"), ("↑", "\u{1b}[A"), ("↓", "\u{1b}[B"),
                                             ("←", "\u{1b}[D"), ("→", "\u{1b}[C"), ("⏎", "\r"), ("^C", "\u{03}")]
@@ -361,7 +375,8 @@ struct KeyBar: View {
                 }.buttonStyle(.plain).foregroundStyle(light ? Color(white: 0.07) : Color.okGreen)
             }
         }
-        .padding(.horizontal, 8).padding(.vertical, 6).background(light ? Color(uiColor: TermModel.lightBG) : Color.black)
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .background { if glass { Rectangle().fill(.ultraThinMaterial) } else { light ? Color(uiColor: TermModel.lightBG) : Color.black } }
     }
 }
 
@@ -437,5 +452,12 @@ struct MacSessionScreen: View {
             }
         }
         .navigationTitle(sat.captain ? "秘書" : sat.head ?? sat.name).navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// 12-18 玻璃模式：清單每一列換成半透明毛玻璃（底下透出桌布）
+extension View {
+    @ViewBuilder func glassRow(_ on: Bool) -> some View {
+        if on { listRowBackground(Rectangle().fill(.ultraThinMaterial)) } else { self }
     }
 }

@@ -113,6 +113,7 @@ final class SphereModel: NSObject, ObservableObject, WKScriptMessageHandler {
         func toast(_ s: String) { js(web, "window.karaToast", [s]) }
         switch a {
         case "ready":
+            if PhoneGlass.shared.on { PhoneGlass.shared.push(web, sphere: true) }      // 12-18 手機玻璃模式
             if let last { web.evaluateJavaScript("window.karaUpdate && window.karaUpdate(\(String(decoding: last, as: UTF8.self)))", completionHandler: nil) }
         case "answer":
             guard let sid = o["sessionId"] as? String, let text = o["text"] as? String else { return }
@@ -167,8 +168,15 @@ final class TermModel: NSObject, ObservableObject, WKScriptMessageHandler {
     @Published private(set) var light: Bool = Look.shared.light
     static let lightBG = UIColor(red: 0xfb / 255, green: 0xfb / 255, blue: 0xf9 / 255, alpha: 1)
     private func paint(_ w: WKWebView) {
-        let c = light ? Self.lightBG : .black
+        let c = PhoneGlass.shared.on ? .clear : light ? Self.lightBG : .black      // 12-18 玻璃模式：透出底下的桌布
         w.backgroundColor = c; w.scrollView.backgroundColor = c
+    }
+    /// 12-18 玻璃模式開關／換桌布：底色、色票換掉，已經畫上去的字清空重抓（跟換深淺同一招）
+    func applyGlass() {
+        paint(web)
+        PhoneGlass.shared.push(web, sphere: false, off: light ? Self.lightBG : .black)
+        js(web, "window.orbitReset", [sat.id]); gen += 1; offset = 0; kick = true
+        if link.isDemo, ready { start() }
     }
     func setLight(_ l: Bool) {
         guard l != light else { return }
@@ -194,6 +202,7 @@ final class TermModel: NSObject, ObservableObject, WKScriptMessageHandler {
         if a == "size", let c = o["cols"] as? Int, let r = o["rows"] as? Int { want = (c, r); kick = true; return }
         guard a == "ready" else { return }
         ready = true
+        if PhoneGlass.shared.on { PhoneGlass.shared.push(web, sphere: false) }      // 12-18 手機玻璃模式：先換色票再開始印字
         js(web, "window.orbitSats", [[sat.json]])
         js(web, "window.orbitOpened", [sat.id])
         start()
